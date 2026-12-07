@@ -19,7 +19,6 @@ const qemu = await import(modulePath);
 
 const Module = {
 	arguments: qemuArgs,
-	mainScriptUrlOrBlob: modulePath,
 	preRun: [
 		(module) => Object.assign(module.ENV, process.env),
 		(module) => openStreamsWithPoll(module.FS),
