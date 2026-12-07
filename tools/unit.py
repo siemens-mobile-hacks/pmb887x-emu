@@ -5,6 +5,7 @@ import fcntl
 import os
 from pathlib import Path
 import pty
+import re
 import shutil
 import signal
 import subprocess
@@ -28,6 +29,49 @@ E2E_RUNNERS = {
     ".ts": [E2E_ROOT / "node_modules" / ".bin" / "tsx"],
     ".py": [sys.executable, "-u"],
 }
+
+
+LAUNCHER_LOG_PREFIX = re.compile(r"^\[[^]]*\] \[[a-z]+\] ")
+
+
+def read_launcher_qemu_command(launcher_command):
+    launcher = subprocess.Popen(
+        ["stdbuf", "-oL", *launcher_command], cwd=ROOT, start_new_session=True,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+    )
+    env = {}
+    qemu_command = None
+    separators = 0
+    for line in launcher.stdout:
+        message = LAUNCHER_LOG_PREFIX.sub("", line.rstrip("\n"))
+        if message.startswith("-----"):
+            separators += 1
+            if separators == 2:
+                break
+        elif separators == 1 and message.startswith("export "):
+            name, value = message.removeprefix("export ").split("=", 1)
+            env[name] = value
+        elif separators == 1:
+            qemu_command = message.split(" ")
+    stop(launcher)
+
+    if qemu_command is None:
+        sys.exit("Cannot read the QEMU command line from: " + " ".join(map(str, launcher_command)))
+    return env, qemu_command
+
+
+def wasm_emulator_command(launcher_command, qemu_js):
+    launcher_command = list(launcher_command)
+    if "--headless" not in launcher_command:
+        separator = launcher_command.index("--") if "--" in launcher_command else len(launcher_command)
+        launcher_command.insert(separator, "--headless")
+    env, qemu_command = read_launcher_qemu_command(launcher_command)
+
+    qemu_args = qemu_command[1:]
+    for i, arg in enumerate(qemu_args[:-1]):
+        if arg == "-serial" and qemu_args[i + 1].startswith("/dev/"):
+            qemu_args[i + 1] = "pipe:" + qemu_args[i + 1]
+    return ["node", ROOT / "tools" / "qemu_wasm.mjs", qemu_js, *qemu_args], {**os.environ, **env}
 
 
 def terminate(signum, _frame):
@@ -210,6 +254,10 @@ def main():
         "--audio-capture", action="store_true", help="record QEMU audio and check it against AUDIO-EXPECT lines"
     )
     parser.add_argument(
+        "--wasm", type=Path, metavar="QEMU_JS",
+        help="run QEMU from its WebAssembly build (qemu-system-arm.js) in node"
+    )
+    parser.add_argument(
         "emulator_args", nargs=argparse.REMAINDER, metavar="EMU_ARG", help="arguments after -- passed to QEMU"
     )
     args = parser.parse_args()
@@ -235,7 +283,7 @@ def main():
         if run_lock is None:
             return 2
 
-    if not args.no_build and subprocess.run([ROOT / "tools" / "build.sh"], cwd=ROOT).returncode != 0:
+    if not args.no_build and not args.wasm and subprocess.run([ROOT / "tools" / "build.sh"], cwd=ROOT).returncode != 0:
         return 2
 
     build_dir = unit_build_dir(args.device)
@@ -286,8 +334,12 @@ def main():
     test = None
     output_thread = None
     result = {"failed": False, "passed": False, "audio_expect": []}
+    emulator_env = None
+    if args.wasm:
+        emulator_command, emulator_env = wasm_emulator_command(emulator_command, args.wasm.resolve())
+
     try:
-        emulator = subprocess.Popen(emulator_command, cwd=ROOT, start_new_session=True)
+        emulator = subprocess.Popen(emulator_command, cwd=ROOT, env=emulator_env, start_new_session=True)
         if e2e_test is not None:
             time.sleep(FIRMWARE_START_S)
         test = subprocess.Popen(

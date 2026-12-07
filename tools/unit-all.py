@@ -48,6 +48,10 @@ def parse_args(argv=None):
     )
     parser.add_argument("-l", "--list", action="store_true", help="list selected tests without running them")
     parser.add_argument(
+        "--wasm", type=Path, metavar="QEMU_JS",
+        help="run QEMU from its WebAssembly build (qemu-system-arm.js) in node"
+    )
+    parser.add_argument(
         "--color",
         choices=("auto", "always", "never"),
         default="auto",
@@ -146,7 +150,7 @@ def get_fullflash_path(value):
     return path
 
 
-def build_command(job, no_build, no_bsp_build=False):
+def build_command(job, no_build, no_bsp_build=False, wasm=None):
     fullflash = job["fullflash"]
     if fullflash is not None and not fullflash.is_file():
         raise ValueError(f"fullflash not found: {fullflash}")
@@ -165,6 +169,8 @@ def build_command(job, no_build, no_bsp_build=False):
         command.append("--no-bsp-build")
     if job["audio_capture"]:
         command.append("--audio-capture")
+    if wasm is not None:
+        command.extend(["--wasm", wasm.resolve()])
     command.extend(["--", "--headless"])
     command.extend(job["emulator_args"])
     return command
@@ -247,7 +253,7 @@ def run_jobs(args, jobs, skipped):
     colors = use_color(args.color)
     failures = []
     passed = 0
-    build_pending = not args.no_build
+    build_pending = not args.no_build and not args.wasm
     interrupted = False
 
     for name, reason in skipped:
@@ -257,7 +263,7 @@ def run_jobs(args, jobs, skipped):
         title = f"[{index}/{len(jobs)}] {job['test']} ({job['device']})"
         print(color(title, "1;36", colors), flush=True)
         try:
-            command = build_command(job, not build_pending)
+            command = build_command(job, not build_pending, wasm=args.wasm)
         except ValueError as error:
             print(f"error: {error}", file=sys.stderr)
             failures.append({"test": job["test"], "device": job["device"], "result": "CONFIG"})
@@ -295,7 +301,8 @@ def run_jobs(args, jobs, skipped):
 
 
 def build_parallel_jobs(args, jobs):
-    if not args.no_build and subprocess.run([ROOT / "tools" / "build.sh"], cwd=ROOT).returncode != 0:
+    if not args.no_build and not args.wasm and \
+            subprocess.run([ROOT / "tools" / "build.sh"], cwd=ROOT).returncode != 0:
         return False
     units_by_device = {}
     has_typescript_tests = False
@@ -345,7 +352,7 @@ def run_jobs_parallel(args, jobs, skipped):
     futures = {}
     for job in jobs:
         try:
-            command = build_command(job, True, True)
+            command = build_command(job, True, True, args.wasm)
         except ValueError as error:
             print(f"error: {error}", file=sys.stderr)
             failures.append({"test": job["test"], "device": job["device"], "result": "CONFIG"})
