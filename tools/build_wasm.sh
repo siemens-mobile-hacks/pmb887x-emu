@@ -2,11 +2,12 @@
 set -e
 
 usage() {
-	echo "Usage: $0 [--memory64] [--browser] [--opt LEVEL] [--qemu-src DIR] [--build-dir DIR]"
+	echo "Usage: $0 [--jit] [--memory64] [--browser] [--opt LEVEL] [--qemu-src DIR] [--build-dir DIR]"
+	echo "  --jit           translate guest code to WebAssembly (default: the TCI interpreter)"
 	echo "  --memory64      address memory with 64 bits (default: 32 bits, faster)"
 	echo "  --browser       build for a web page (in-memory files instead of the host file system)"
 	echo "  --qemu-src DIR  QEMU source tree (default: qemu submodule)"
-	echo "  --build-dir DIR build directory (default: build/qemu-wasm[-VARIANT])"
+	echo "  --build-dir DIR build directory (default: build/qemu-wasm[-jit][-memory64][-browser])"
 	echo "  --opt LEVEL     optimization level of QEMU: 3 (default), 2 or s"
 	echo "The emcc in PATH is used; dependencies are built once per emcc version."
 }
@@ -14,19 +15,24 @@ usage() {
 SRC=$(realpath $(dirname "$(realpath $0)")/..)
 QEMU_SRC=$SRC/qemu
 VARIANT=wasm
-MEMORY_OPTIONS=(--wasm64-32bit-address-limit)
+MEMORY64=
 FS_LINK_ARGS=-sNODERAWFS=1
 OPT=3
+TCG_OPTIONS=(--enable-tcg-interpreter)
 
 while [[ $# -gt 0 ]]; do
 	case "$1" in
+		--jit)
+			VARIANT=$VARIANT-jit
+			TCG_OPTIONS=()
+			;;
 		--browser)
 			BROWSER=1
 			FS_LINK_ARGS=
 			;;
 		--memory64)
 			VARIANT=$VARIANT-memory64
-			MEMORY_OPTIONS=()
+			MEMORY64=1
 			;;
 		--qemu-src)
 			QEMU_SRC=$(realpath "$2")
@@ -51,6 +57,15 @@ while [[ $# -gt 0 ]]; do
 	esac
 	shift
 done
+
+MEMORY_OPTIONS=()
+if [[ -z "$MEMORY64" ]]; then
+	if grep -q -- '--enable-wasm64-32bit-address-limit' "$QEMU_SRC/configure"; then
+		MEMORY_OPTIONS=(--enable-wasm64-32bit-address-limit)
+	else
+		MEMORY_OPTIONS=(--wasm64-32bit-address-limit)
+	fi
+fi
 
 ZLIB_VERSION=1.3.2
 GLIB_MINOR_VERSION=2.84
@@ -221,7 +236,7 @@ CONFIGURE_OPTIONS=(
 	--enable-pixman
 	--enable-slirp
 	--enable-tcg
-	--enable-tcg-interpreter
+	"${TCG_OPTIONS[@]}"
 	"${MEMORY_OPTIONS[@]}"
 	"-Dc_args=$QEMU_C_ARGS"
 	"-Dc_link_args=$QEMU_LINK_ARGS"
