@@ -250,6 +250,7 @@ if [[ -f build.ninja ]]; then
 		echo "$BUILD_DIR is configured from $CONFIGURED_SRC, not $QEMU_SRC; use another --build-dir"
 		exit 1
 	fi
+	pyvenv/bin/meson configure "-Dc_args=$QEMU_C_ARGS" "-Dc_link_args=$QEMU_LINK_ARGS"
 else
 	CFLAGS=-DEMSCRIPTEN emconfigure "$QEMU_SRC/configure" "${CONFIGURE_OPTIONS[@]}"
 fi
