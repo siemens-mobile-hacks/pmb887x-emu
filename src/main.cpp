@@ -209,6 +209,10 @@ int main(int argc, char *argv[]) {
 	program.add_argument("--sdcard")
 		.help("SD card image, or a directory presented as a writable FAT16 card")
 		.nargs(1);
+	program.add_argument("--sdcard-type")
+		.help("Card in the slot: sd (SDSC, SDHC or SDXC by image size) or mmc")
+		.choices("sd", "mmc")
+		.nargs(1);
 
 	program.add_group("Startup options");
 
@@ -589,6 +593,10 @@ int main(int argc, char *argv[]) {
 			file = "fat:rw:16:" + file;
 		qemuArgs.emplace_back("-drive");
 		qemuArgs.emplace_back("if=sd,index=0,format=raw,file=" + file);
+		if (auto type = program.present("--sdcard-type")) {
+			qemuArgs.emplace_back("-global");
+			qemuArgs.emplace_back("sd-slot.card-type=" + *type);
+		}
 	}
 
 	std::vector<std::string> debugChannels;

@@ -48,6 +48,7 @@ SIM options (detailed usage):
 
 Memory card options (detailed usage):
   --sdcard                                SD card image, or a directory presented as a FAT16 card whose changes are lost on exit
+  --sdcard-type                           Card in the slot: sd (SDSC, SDHC or SDXC by image size) or mmc
 
 Startup options (detailed usage):
   --startup                               Startup scenario from the board config [nargs=0..1] [default: "ONLINE"]
@@ -166,7 +167,9 @@ The option takes:
 - a card image, partitioned and formatted like a real card;
 - a directory, presented as a 504 MB FAT16 card whose changes are lost on exit.
 
-Limitations:
+`--sdcard-type mmc` presents the image or FAT16 directory as an MMC card. For images up to 2 GiB the MMC CSD must be able to encode the exact image size. Larger MMC images use 512-byte sectors.
+
+SD card limitations:
 - An image larger than 2 GiB becomes an SDHC card, which these phones do not support.
 - The image size must be a power of two, or a multiple of 256 KiB up to 1 GiB.
 
