@@ -2,12 +2,14 @@
 
 import argparse
 import fcntl
+import json
 import os
 from pathlib import Path
 import pty
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -23,6 +25,7 @@ LOCK_HELD_ENV = "PMB887X_UNIT_LOCK_HELD"
 AUDIO_EXPECT_PREFIX = b"# AUDIO-EXPECT: "
 AUDIO_CAPTURE_RATE_HZ = 48000
 FIRMWARE_START_S = 5
+USB_SERIAL_SETTLE_S = 3
 BSP_ROOT = ROOT / "bsp"
 E2E_ROOT = BSP_ROOT / "e2e"
 E2E_RUNNERS = {
@@ -108,6 +111,129 @@ def bridge(source, target):
         pass
 
 
+class SerialPair:
+    def __init__(self, descriptors):
+        self.qemu_master, qemu_slave = pty.openpty()
+        self.test_master, test_slave = pty.openpty()
+        descriptors.extend((self.qemu_master, qemu_slave, self.test_master, test_slave))
+        tty.setraw(qemu_slave)
+        tty.setraw(test_slave)
+        self.qemu_path = os.ttyname(qemu_slave)
+        self.test_path = os.ttyname(test_slave)
+
+    def start(self):
+        threading.Thread(target=bridge, args=(self.qemu_master, self.test_master), daemon=True).start()
+        threading.Thread(target=bridge, args=(self.test_master, self.qemu_master), daemon=True).start()
+
+
+def usbip_remote(address):
+    host, _, port = address.rpartition(":")
+    if host in ("", "0.0.0.0"):
+        host = "127.0.0.1"
+    elif host == "[::]":
+        host = "::1"
+    else:
+        host = host.removeprefix("[").removesuffix("]")
+    return f"{host}:{port}"
+
+
+def usb_serial_path(address):
+    remote = usbip_remote(address)
+    ports = subprocess.run(["usbip", "port"], capture_output=True, text=True)
+    if ports.returncode != 0:
+        raise RuntimeError(ports.stderr.strip() or "usbip port failed")
+    for line in ports.stdout.splitlines():
+        if f"usbip://{remote}/1-1" not in line.split():
+            continue
+        bus_id = line.split()[0]
+        matches = []
+        for tty_path in Path("/sys/class/tty").glob("tty*"):
+            device = tty_path.resolve()
+            if bus_id not in device.parts or "vhci_hcd" not in str(device):
+                continue
+            for parent in device.parents:
+                interface = parent / "bInterfaceNumber"
+                try:
+                    number = int(interface.read_text(), 16)
+                except FileNotFoundError:
+                    continue
+                matches.append((number, tty_path.name))
+                break
+        if matches:
+            return "/dev/" + max(matches)[1]
+    return None
+
+
+def check_emulator(emulator):
+    status = emulator.poll()
+    if status is not None:
+        raise RuntimeError(f"QEMU exited with status {status} before the test finished")
+
+
+def wait_usb_serial(emulator, get_port, deadline, connected, settle_s=0, test=None):
+    previous = None
+    since = time.monotonic()
+    while True:
+        check_emulator(emulator)
+        if test is not None and test.poll() is not None:
+            raise RuntimeError(f"Test exited with status {test.returncode} before USB serial was ready")
+        if time.monotonic() >= deadline:
+            state = "appear" if connected else "disappear"
+            raise TimeoutError(f"USB serial port did not {state}")
+        path = get_port()
+        if path != previous:
+            previous = path
+            since = time.monotonic()
+        if bool(path) == connected and time.monotonic() - since >= settle_s:
+            return path
+        time.sleep(0.1)
+
+
+class UsbMonitor:
+    def __init__(self, path, emulator, deadline):
+        with socket.socket(socket.AF_UNIX) as channel:
+            channel.settimeout(3)
+            while True:
+                check_emulator(emulator)
+                try:
+                    channel.connect(str(path))
+                    break
+                except (FileNotFoundError, ConnectionRefusedError):
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError("QMP socket did not appear")
+                    time.sleep(0.05)
+            self.stream = channel.makefile("rwb")
+        try:
+            if "QMP" not in json.loads(self.stream.readline()):
+                raise RuntimeError("expected QMP greeting")
+            self.execute("qmp_capabilities")
+        except Exception:
+            self.stream.close()
+            raise
+
+    def execute(self, command, **arguments):
+        self.stream.write(json.dumps({"execute": command, "arguments": arguments}).encode() + b"\n")
+        self.stream.flush()
+        while True:
+            reply = json.loads(self.stream.readline())
+            if "error" in reply:
+                raise RuntimeError(reply["error"]["desc"])
+            if "return" in reply:
+                return reply["return"]
+
+    def set_cable(self, connected):
+        self.execute("qom-set", path="/machine/peripheral/IO_CONNECTOR", property="accessory",
+                     value="usb-cable" if connected else "none")
+
+    def connect_cable(self):
+        if not self.execute("qom-get", path="/machine/peripheral/USB_PORT", property="port.device"):
+            self.set_cable(True)
+
+    def serial_ready(self):
+        return any(port["label"] == "usb-serial" and port["frontend-open"]
+                   for port in self.execute("query-chardev"))
+
+
 def forward_test_output(source, result):
     pending = b""
     while data := source.read(4096):
@@ -137,16 +263,14 @@ def print_e2e_result(unit, passed):
         print(f"not ok 1 - {unit}\n1..1\n# result: FAIL (1 failed)", flush=True)
 
 
-def wait_for_test(test, emulator, timeout):
-    deadline = time.monotonic() + timeout
+def wait_for_test(test, emulator, timeout, deadline, connected=None):
     while True:
         test_status = test.poll()
         if test_status is not None:
             return test_status
-
-        emulator_status = emulator.poll()
-        if emulator_status is not None:
-            print(f"QEMU exited with status {emulator_status} before the test finished", file=sys.stderr)
+        check_emulator(emulator)
+        if connected and not connected():
+            print("USB serial port disconnected during the test", file=sys.stderr)
             return 1
 
         remaining = deadline - time.monotonic()
@@ -249,6 +373,7 @@ def main():
     parser.add_argument("-u", "--unit", required=True, help="[unit/]NAME for a BSP unit test, e2e/NAME for an e2e test")
     parser.add_argument("-t", "--timeout", type=int, default=120, help="test timeout in seconds (default: 120)")
     parser.add_argument("--no-build", action="store_true", help="do not build QEMU")
+    parser.add_argument("--usb-virtual", action="store_true", help="use the virtual host for e2e/usb-serial")
     parser.add_argument("--unit-root", type=Path, default=UNIT_ROOT, help="directory with the ARM test CMake project")
     parser.add_argument("--no-bsp-build", action="store_true", help="do not build the BSP unit test")
     parser.add_argument(
@@ -284,6 +409,24 @@ def main():
         if run_lock is None:
             return 2
 
+    for index, option in enumerate(emulator_args):
+        if option == "--":
+            break
+        if option.startswith(("--usb-ip=", "--accessory=")):
+            emulator_args[index:index + 1] = option.split("=", 1)
+    usb_e2e = kind == "e2e" and test_name == "usb-serial"
+    usb_cdc = kind == "unit" and test_name == "usb-cdc-acm"
+    usb_test = kind == "unit" and test_name.startswith("usb-") and test_name not in ("usb-clock", "usb-cdc-acm")
+    explicit_serial = any(option.split("=", 1)[0] == "--usb-serial" for option in emulator_args)
+    if (usb_test or usb_e2e or usb_cdc) and explicit_serial:
+        parser.error("USB tests manage their own serial endpoint")
+    if args.usb_virtual and "--usb-ip" in emulator_args:
+        parser.error("--usb-virtual conflicts with --usb-ip")
+    if "--usb-ip" in emulator_args and emulator_args.index("--usb-ip") + 1 == len(emulator_args):
+        parser.error("--usb-ip requires HOST:PORT")
+    if usb_test and "--usb-auto-attach" in emulator_args:
+        emulator_args.remove("--usb-auto-attach")
+
     if not args.no_build and not args.wasm and subprocess.run([ROOT / "tools" / "build.sh"], cwd=ROOT).returncode != 0:
         return 2
 
@@ -294,29 +437,69 @@ def main():
     if (e2e_test is None or e2e_test.suffix == ".ts") and not install_typescript_dependencies():
         return 2
 
-    qemu_master, qemu_slave = pty.openpty()
-    test_master, test_slave = pty.openpty()
-    tty.setraw(qemu_slave)
-    tty.setraw(test_slave)
-    qemu_serial = os.ttyname(qemu_slave)
-    test_serial = os.ttyname(test_slave)
-    threading.Thread(target=bridge, args=(qemu_master, test_master), daemon=True).start()
-    threading.Thread(target=bridge, args=(test_master, qemu_master), daemon=True).start()
-
+    descriptors = []
+    uart = SerialPair(descriptors)
+    uart.start()
+    test_serial = uart.test_path
     emulator_command = [
         ROOT / "build" / "pmb887x-emu",
         "--device", args.device,
     ]
     if args.fullflash is not None:
         emulator_command.extend(["--fullflash", args.fullflash.expanduser()])
-    emulator_command.extend(["--serial", qemu_serial])
+    emulator_command.extend(["--serial", uart.qemu_path])
     if e2e_test is None:
         emulator_command.append("-W")
+    test_env = os.environ.copy()
+    test_env.pop("PMB887X_USB_IP", None)
+    test_env.pop("PMB887X_USB_SERIAL", None)
+    test_env.pop("PMB887X_USB_TTY_LINK", None)
+    auto_cable = (usb_e2e or usb_cdc or usb_test) and "--accessory" not in emulator_args
+    if usb_e2e and auto_cable:
+        emulator_command.extend(["--accessory", "none"])
+    if usb_e2e:
+        test_env["PMB887X_USB_MODEL"] = args.device.split("-", 1)[-1]
+    system_cdc = usb_cdc and "--usb-ip" in emulator_args
+    virtual_cdc = usb_cdc and not system_cdc
+    system_usb = (usb_e2e and not args.usb_virtual) or system_cdc
+    if usb_test or system_usb:
+        if "--usb-ip" in emulator_args:
+            address = emulator_args[emulator_args.index("--usb-ip") + 1]
+        else:
+            with socket.socket() as listener:
+                listener.bind(("127.0.0.1", 0))
+                address = f"127.0.0.1:{listener.getsockname()[1]}"
+            emulator_command.extend(["--usb-ip", address])
+        if usb_test:
+            test_env["PMB887X_USB_IP"] = address
+    elif usb_e2e or usb_cdc:
+        usb_serial = SerialPair(descriptors)
+        emulator_command.extend(["--usb-serial", usb_serial.qemu_path])
+        if usb_e2e:
+            usb_serial.start()
+            test_serial = usb_serial.test_path
+        else:
+            test_env["PMB887X_USB_SERIAL"] = usb_serial.test_path
+    if not usb_test and (system_usb or "--usb-ip" in emulator_args) and "--usb-auto-attach" not in emulator_args:
+        emulator_command.append("--usb-auto-attach")
     emulator_command.extend(emulator_args)
+    monitor = None
+    usb_dir = None
+    needs_monitor = auto_cable or usb_e2e or virtual_cdc
+    if needs_monitor or system_cdc:
+        usb_dir = tempfile.TemporaryDirectory(prefix="unit-usb-")
+    if system_cdc:
+        tty_link = Path(usb_dir.name) / "serial"
+        test_env["PMB887X_USB_TTY_LINK"] = str(tty_link)
+    if needs_monitor:
+        monitor_path = Path(usb_dir.name) / "qmp"
+        if "--" not in emulator_command:
+            emulator_command.append("--")
+        emulator_command.extend(["-qmp", f"unix:{monitor_path},server=on,wait=off"])
     audio_path = None
     if args.audio_capture:
         audio_path = Path(tempfile.mkdtemp(prefix="unit-audio-")) / "audio.wav"
-        if "--" not in emulator_args:
+        if "--" not in emulator_command:
             emulator_command.append("--")
         emulator_command.extend(["-audio", f"driver=wav,path={audio_path},out.frequency={AUDIO_CAPTURE_RATE_HZ}"])
     if e2e_test is None:
@@ -344,21 +527,58 @@ def main():
         emulator = subprocess.Popen(emulator_command, cwd=ROOT, env=emulator_env, start_new_session=True)
         if e2e_test is not None:
             time.sleep(FIRMWARE_START_S)
-        test = subprocess.Popen(
-            test_command, cwd=test_cwd, start_new_session=True, stdout=subprocess.PIPE, stderr=test_stderr
-        )
-        if e2e_test is None:
-            output_thread = threading.Thread(target=forward_test_output, args=(test.stdout, result))
-        else:
-            output_thread = threading.Thread(target=forward_e2e_output, args=(test.stdout,))
-        output_thread.start()
-        status = wait_for_test(test, emulator, args.timeout)
+        deadline = time.monotonic() + args.timeout
+        if needs_monitor:
+            monitor = UsbMonitor(monitor_path, emulator, deadline)
+            if auto_cable:
+                monitor.connect_cable()
+
+        def get_port():
+            if system_usb:
+                return usb_serial_path(address)
+            return usb_serial.test_path if monitor.serial_ready() else None
+
+        for attempt in range(2 if usb_e2e else 1):
+            connected = None
+            if usb_e2e:
+                port = wait_usb_serial(emulator, get_port, deadline, True, USB_SERIAL_SETTLE_S)
+                test_command[-1] = port
+                connected = Path(port).exists if system_usb else monitor.serial_ready
+            test = subprocess.Popen(
+                test_command, cwd=test_cwd, env=test_env, start_new_session=True, stdout=subprocess.PIPE, stderr=test_stderr
+            )
+            if e2e_test is None:
+                output_thread = threading.Thread(target=forward_test_output, args=(test.stdout, result))
+            else:
+                output_thread = threading.Thread(target=forward_e2e_output, args=(test.stdout,))
+            output_thread.start()
+            if usb_cdc:
+                port = wait_usb_serial(emulator, get_port, deadline, True, test=test)
+                if system_cdc:
+                    tty_link.symlink_to(port)
+                else:
+                    usb_serial.start()
+            status = wait_for_test(test, emulator, args.timeout, deadline, connected)
+            if status != 0 or not usb_e2e or attempt:
+                break
+            output_thread.join()
+            monitor.set_cable(False)
+            wait_usb_serial(emulator, get_port, deadline, False)
+            time.sleep(1)
+            monitor.set_cable(True)
+    except (OSError, RuntimeError, ValueError) as error:
+        print(f"test runner: {error}", file=sys.stderr)
+        status = 1
     finally:
         stop(test)
+        if monitor is not None:
+            monitor.stream.close()
         stop(emulator)
+        if usb_dir is not None:
+            usb_dir.cleanup()
         if output_thread is not None:
             output_thread.join()
-        for descriptor in (qemu_master, qemu_slave, test_master, test_slave):
+        for descriptor in descriptors:
             os.close(descriptor)
 
     if e2e_test is not None:

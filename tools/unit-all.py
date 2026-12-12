@@ -41,6 +41,7 @@ def parse_args(argv=None):
     )
     parser.add_argument("--unit-root", type=Path, default=UNIT_ROOT, help="ARM test project with tests.toml")
     parser.add_argument("-t", "--timeout", type=int, help="override every configured timeout")
+    parser.add_argument("--usb-virtual", action="store_true", help="use the virtual host for e2e/usb-serial")
     parser.add_argument("-n", "--no-build", action="store_true", help="do not build the emulator")
     parser.add_argument(
         "-j", "--jobs", type=int, default=1,
@@ -154,7 +155,7 @@ def get_fullflash_path(value):
     return path
 
 
-def build_command(job, no_build, no_bsp_build=False, wasm=None):
+def build_command(job, no_build, no_bsp_build=False, wasm=None, usb_virtual=False):
     fullflash = job["fullflash"]
     if fullflash is not None and not fullflash.is_file():
         raise ValueError(f"fullflash not found: {fullflash}")
@@ -172,6 +173,8 @@ def build_command(job, no_build, no_bsp_build=False, wasm=None):
         command.append("--no-build")
     if no_bsp_build:
         command.append("--no-bsp-build")
+    if usb_virtual and job["test"] == "e2e/usb-serial":
+        command.append("--usb-virtual")
     if job["audio_capture"]:
         command.append("--audio-capture")
     if wasm is not None:
@@ -269,7 +272,7 @@ def run_jobs(args, jobs, skipped):
         title = f"[{index}/{len(jobs)}] {job['test']} ({job['device']})"
         print(color(title, "1;36", colors), flush=True)
         try:
-            command = build_command(job, not build_pending, wasm=args.wasm)
+            command = build_command(job, not build_pending, wasm=args.wasm, usb_virtual=args.usb_virtual)
         except ValueError as error:
             print(f"error: {error}", file=sys.stderr)
             failures.append({"test": job["test"], "device": job["device"], "result": "CONFIG"})
@@ -358,7 +361,7 @@ def run_jobs_parallel(args, jobs, skipped):
     futures = {}
     for job in jobs:
         try:
-            command = build_command(job, True, True, args.wasm)
+            command = build_command(job, True, True, args.wasm, args.usb_virtual)
         except ValueError as error:
             print(f"error: {error}", file=sys.stderr)
             failures.append({"test": job["test"], "device": job["device"], "result": "CONFIG"})
