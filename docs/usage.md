@@ -2,7 +2,7 @@
 
 ## Command line
 ```
-Usage: pmb887x-emu [--help] [--version] [--device VAR] --fullflash VAR [--rw] [--flash-0-otp0 VAR] [--flash-0-otp1 VAR] [--flash-0-otp0-file VAR] [--flash-0-otp1-file VAR] [--flash-0-efa-file VAR] [--flash-1-otp0 VAR] [--flash-1-otp1 VAR] [--flash-1-otp0-file VAR] [--flash-1-otp1-file VAR] [--flash-1-efa-file VAR] [--flash-2-otp0 VAR] [--flash-2-otp1 VAR] [--flash-2-otp0-file VAR] [--flash-2-otp1-file VAR] [--flash-2-efa-file VAR] [--flash-3-otp0 VAR] [--flash-3-otp1 VAR] [--flash-3-otp0-file VAR] [--flash-3-otp1-file VAR] [--flash-3-efa-file VAR] [--siemens-esn VAR] [--siemens-imei VAR] [--siemens-recalc] [--sim VAR] [--sim-reader-name VAR] [--sim-imsi VAR] [--sim-operator VAR] [--startup VAR] [--serial VAR] [--usartd] [--wait-for-serial] [--gdb] [--trace VAR] [--trace-io VAR] [--trace-log VAR] [--trace-time] [--qemu-monitor VAR] [--qemu-accel VAR] [--qemu-icount VAR] [--qemu-run-with-gdb] [--qemu-stop-on-exception] [--qemu-debug VAR]
+Usage: pmb887x-emu [--help] [--version] [--device VAR] --fullflash VAR [--rw] [--flash-0-otp0 VAR] [--flash-0-otp1 VAR] [--flash-0-otp0-file VAR] [--flash-0-otp1-file VAR] [--flash-0-efa-file VAR] [--flash-1-otp0 VAR] [--flash-1-otp1 VAR] [--flash-1-otp0-file VAR] [--flash-1-otp1-file VAR] [--flash-1-efa-file VAR] [--flash-2-otp0 VAR] [--flash-2-otp1 VAR] [--flash-2-otp0-file VAR] [--flash-2-otp1-file VAR] [--flash-2-efa-file VAR] [--flash-3-otp0 VAR] [--flash-3-otp1 VAR] [--flash-3-otp0-file VAR] [--flash-3-otp1-file VAR] [--flash-3-efa-file VAR] [--siemens-esn VAR] [--siemens-imei VAR] [--siemens-recalc] [--sim VAR] [--sim-reader-name VAR] [--sim-imsi VAR] [--sim-operator VAR] [--startup VAR] [--serial VAR] [--usb-serial VAR] [--usb-ip VAR] [--usb-auto-attach] [--usartd] [--wait-for-serial] [--gdb] [--trace VAR] [--trace-io VAR] [--trace-log VAR] [--trace-time] [--qemu-monitor VAR] [--qemu-accel VAR] [--qemu-icount VAR] [--qemu-run-with-gdb] [--qemu-stop-on-exception] [--qemu-debug VAR]
 
 Generic emulator for PMB887X-based mobile phones.
 
@@ -66,6 +66,9 @@ GSM options (detailed usage):
 
 Serial options (detailed usage):
   --serial                                Connect host serial port to QEMU
+  --usb-serial                            Connect the virtual USB host to a serial port or QEMU chardev
+  --usb-ip                                Export the USB device over USB/IP on HOST:PORT
+  --usb-auto-attach                       Attach the local USB/IP client on enumeration
   --usartd                                Connect to usartd.pl in QEMU
   -W, --wait-for-serial                   Wait for first byte on serial port
 
@@ -219,7 +222,8 @@ Startup keys are pressed when firmware execution begins. The release countdown s
 ## Accessories
 
 Use `--accessory NAME` to select what is plugged into the system connector at boot.
-The default is `data-cable` on Siemens boards and `none` on LG boards; `none` leaves the connector empty.
+The default is `data-cable` on Siemens boards and the KE800, and `none` on the KE970.
+Use `none` to leave the connector empty.
 
 | Siemens boards | Accessories |
 |----------------|-------------|
@@ -229,10 +233,41 @@ The default is `data-cable` on Siemens boards and `none` on LG boards; `none` le
 
 | LG boards | Accessories |
 |-----------|-------------|
-| KE800 | `none`, `data-cable`, `headset-stereo` |
+| KE800 | `none`, `data-cable`, `usb-cable`, `headset-stereo` |
 | KE970 | `none`, `headset-stereo`, `data-cable` |
 
 Other boards have no accessories yet.
+
+## USB
+
+Choose one USB backend per phone.
+Both work independently of the UART option `--serial`.
+On phones with a system connector, plug in `usb-cable` with `--accessory usb-cable` or from the running emulator.
+
+Use the built-in CDC ACM and Siemens DCA-140 drivers to connect the phone's USB modem to a serial port.
+The virtual host discards serial input while the USB modem is disconnected or still being configured.
+
+```sh
+pmb887x-emu --fullflash EL71.bin --accessory usb-cable --usb-serial /dev/tnt0
+```
+
+To use the operating system's USB drivers, export the device over USB/IP.
+
+```sh
+pmb887x-emu --fullflash EL71.bin --accessory usb-cable --usb-ip 127.0.0.1:3240
+```
+
+On Linux, load `vhci_hcd` and attach once the phone appears in the device list.
+
+```sh
+sudo modprobe vhci_hcd
+usbip list -r 127.0.0.1
+sudo usbip attach -r 127.0.0.1 -b 1-1
+```
+
+Add `--usb-auto-attach` to the emulator command to run `usbip attach` automatically on each cable connection.
+This requires `usbip` on the emulator's PATH and permission to import devices.
+Disconnecting the emulated cable or stopping QEMU releases the import.
 
 ## GSM network
 

@@ -44,6 +44,7 @@ struct SimOptions {
 	std::string storage;
 };
 
+static std::string escapeQemuOptionValue(const std::string &value);
 static std::string getSimDevice(const SimOptions &sim);
 
 struct FlashBankOptions {
@@ -257,6 +258,19 @@ int main(int argc, char *argv[]) {
 	program.add_argument("--serial")
 		.help("Connect host serial port to QEMU")
 		.nargs(1);
+
+	program.add_argument("--usb-serial")
+		.help("Connect the virtual USB host to a serial port or QEMU chardev")
+		.nargs(1);
+
+	program.add_argument("--usb-ip")
+		.help("Export the USB device over USB/IP on HOST:PORT")
+		.nargs(1);
+
+	program.add_argument("--usb-auto-attach")
+		.help("Attach the local USB/IP client on enumeration")
+		.default_value(false)
+		.implicit_value(true);
 
 	program.add_argument("--usartd")
 		.help("Connect to usartd.pl in QEMU")
@@ -630,6 +644,32 @@ int main(int argc, char *argv[]) {
 	if (program.get<bool>("--gdb")) {
 		qemuArgs.emplace_back("-s");
 		qemuArgs.emplace_back("-S");
+	}
+
+	if (program.present("--usb-serial") && program.present("--usb-ip")) {
+		spdlog::error("--usb-serial and --usb-ip are mutually exclusive");
+		return 1;
+	}
+	if (program.get<bool>("--usb-auto-attach") && !program.present("--usb-ip")) {
+		spdlog::error("--usb-auto-attach requires --usb-ip");
+		return 1;
+	}
+	if (program.present("--usb-serial") || program.present("--usb-ip")) {
+		qemuArgs.emplace_back("-object");
+		if (program.present("--usb-serial")) {
+			qemuArgs.emplace_back("usb-slave-virtual,id=usb-host");
+			qemuArgs.emplace_back("-object");
+			qemuArgs.emplace_back("usb-virtual-serial,id=usb-serial,host=usb-host,path=" +
+				escapeQemuOptionValue(program.get<std::string>("--usb-serial")));
+		} else {
+			std::string host = "usb-slave-usbip,id=usb-host,listen=" +
+				escapeQemuOptionValue(program.get<std::string>("--usb-ip"));
+			if (program.get<bool>("--usb-auto-attach"))
+				host += ",auto-attach=on";
+			qemuArgs.emplace_back(host);
+		}
+		qemuArgs.emplace_back("-global");
+		qemuArgs.emplace_back("usb-slave-port.host=usb-host");
 	}
 
 	if (program.present("--serial")) {
