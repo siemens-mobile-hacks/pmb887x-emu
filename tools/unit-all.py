@@ -13,12 +13,11 @@ import threading
 import tomllib
 
 from unit import E2E_ROOT, LOCK_HELD_ENV, acquire_run_lock, build_units, find_e2e_test, split_test_name
-from unit import install_typescript_dependencies
+from unit import UNIT_ROOT, install_typescript_dependencies, unit_build_dir
 
 
 ROOT = Path(__file__).resolve().parent.parent
 UNIT_RUNNER = ROOT / "tools" / "unit.py"
-TEST_CONFIGS = {"": ROOT / "bsp" / "unit" / "tests.toml", "e2e/": E2E_ROOT / "tests.toml"}
 DEFAULT_TIMEOUT = 120
 SETTINGS_PATH = ROOT / "tools" / "unit.toml"
 
@@ -40,6 +39,7 @@ def parse_args(argv=None):
         "-d", "--device", action="append",
         help="device to run named tests on, or filter for all tests; may be repeated",
     )
+    parser.add_argument("--unit-root", type=Path, default=UNIT_ROOT, help="ARM test project with tests.toml")
     parser.add_argument("-t", "--timeout", type=int, help="override every configured timeout")
     parser.add_argument("-n", "--no-build", action="store_true", help="do not build the emulator")
     parser.add_argument(
@@ -60,9 +60,12 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
-def load_config():
+def load_config(unit_root):
+    configs = {"": unit_root / "tests.toml"}
+    if unit_root == UNIT_ROOT:
+        configs["e2e/"] = E2E_ROOT / "tests.toml"
     tests = {}
-    for prefix, path in TEST_CONFIGS.items():
+    for prefix, path in configs.items():
         with path.open("rb") as config_file:
             tests.update({prefix + name: test for name, test in tomllib.load(config_file).items()})
     fullflashes = {}
@@ -94,7 +97,7 @@ def load_config():
         if not isinstance(test.get("audio_capture", False), bool):
             raise ValueError(f"test {name} audio_capture must be a boolean")
 
-    return {"tests": tests, "fullflashes": fullflashes}
+    return {"tests": tests, "fullflashes": fullflashes, "unit_root": unit_root}
 
 
 def select_jobs(config, test_names, device_names, timeout_override=None):
@@ -130,6 +133,7 @@ def select_jobs(config, test_names, device_names, timeout_override=None):
         for device in devices:
             jobs.append({
                 "test": name,
+                "unit_root": config["unit_root"],
                 "device": device,
                 "fullflash": get_fullflash_path(config["fullflashes"].get(device)),
                 "timeout": timeout,
@@ -162,6 +166,7 @@ def build_command(job, no_build, no_bsp_build=False, wasm=None):
     ]
     if fullflash is not None:
         command.extend(["--fullflash", fullflash])
+    command.extend(["--unit-root", job["unit_root"]])
     command.extend(["--unit", job["test"], "--timeout", str(job["timeout"])])
     if no_build:
         command.append("--no-build")
@@ -172,7 +177,8 @@ def build_command(job, no_build, no_bsp_build=False, wasm=None):
     if wasm is not None:
         command.extend(["--wasm", wasm.resolve()])
     command.extend(["--", "--headless"])
-    command.extend(job["emulator_args"])
+    build_dir = unit_build_dir(job["unit_root"], job["device"])
+    command.extend(arg.replace("{build_dir}", str(build_dir)) for arg in job["emulator_args"])
     return command
 
 
@@ -316,7 +322,7 @@ def build_parallel_jobs(args, jobs):
         if name not in units:
             units.append(name)
     for device, units in units_by_device.items():
-        if not build_units(device, units, os.cpu_count()):
+        if not build_units(args.unit_root, device, units, os.cpu_count()):
             return False
     return not has_typescript_tests or install_typescript_dependencies()
 
@@ -391,7 +397,8 @@ def main(argv=None):
             raise ValueError("--timeout must be positive")
         if args.jobs <= 0:
             raise ValueError("--jobs must be positive")
-        config = load_config()
+        args.unit_root = args.unit_root.resolve()
+        config = load_config(args.unit_root)
         jobs, skipped = select_jobs(config, args.tests, args.device, args.timeout)
     except (OSError, tomllib.TOMLDecodeError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)

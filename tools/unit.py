@@ -186,12 +186,12 @@ def acquire_run_lock():
     return lock
 
 
-def unit_build_dir(device):
-    return UNIT_ROOT / "build" / device
+def unit_build_dir(unit_root, device):
+    return unit_root / "build" / device
 
 
-def build_units(device, units, jobs=None):
-    build_dir = unit_build_dir(device)
+def build_units(unit_root, device, units, jobs=None):
+    build_dir = unit_build_dir(unit_root, device)
     configure_command = [
         "cmake", "-B", build_dir,
         f"-DBOARD={device}",
@@ -201,9 +201,9 @@ def build_units(device, units, jobs=None):
     build_command = ["cmake", "--build", build_dir, "--target", *units]
     if jobs is not None:
         build_command.extend(["--parallel", str(jobs)])
-    if subprocess.run(configure_command, cwd=UNIT_ROOT).returncode != 0:
+    if subprocess.run(configure_command, cwd=unit_root).returncode != 0:
         return False
-    return subprocess.run(build_command, cwd=UNIT_ROOT).returncode == 0
+    return subprocess.run(build_command, cwd=unit_root).returncode == 0
 
 
 def split_test_name(test):
@@ -235,7 +235,7 @@ def main():
     signal.signal(signal.SIGTERM, terminate)
 
     parser = argparse.ArgumentParser(
-        usage="%(prog)s -d DEVICE [-f FULLFLASH] -u UNIT [-t SECONDS] [--no-build] [--no-bsp-build] [-- EMU_ARG ...]",
+        usage="%(prog)s -d DEVICE [-f FULLFLASH] -u UNIT [-t SECONDS] [--unit-root DIR] [--no-build] [--no-bsp-build] [-- EMU_ARG ...]",
         description="Build QEMU and run one BSP unit test or e2e test",
         epilog=(
             "examples:\n"
@@ -249,6 +249,7 @@ def main():
     parser.add_argument("-u", "--unit", required=True, help="[unit/]NAME for a BSP unit test, e2e/NAME for an e2e test")
     parser.add_argument("-t", "--timeout", type=int, default=120, help="test timeout in seconds (default: 120)")
     parser.add_argument("--no-build", action="store_true", help="do not build QEMU")
+    parser.add_argument("--unit-root", type=Path, default=UNIT_ROOT, help="directory with the ARM test CMake project")
     parser.add_argument("--no-bsp-build", action="store_true", help="do not build the BSP unit test")
     parser.add_argument(
         "--audio-capture", action="store_true", help="record QEMU audio and check it against AUDIO-EXPECT lines"
@@ -286,8 +287,9 @@ def main():
     if not args.no_build and not args.wasm and subprocess.run([ROOT / "tools" / "build.sh"], cwd=ROOT).returncode != 0:
         return 2
 
-    build_dir = unit_build_dir(args.device)
-    if e2e_test is None and not args.no_bsp_build and not build_units(args.device, [test_name]):
+    unit_root = args.unit_root.resolve()
+    build_dir = unit_build_dir(unit_root, args.device)
+    if e2e_test is None and not args.no_bsp_build and not build_units(unit_root, args.device, [test_name]):
         return 2
     if (e2e_test is None or e2e_test.suffix == ".ts") and not install_typescript_dependencies():
         return 2
@@ -323,7 +325,7 @@ def main():
             build_dir / (test_name + ".bin"),
             "--device", test_serial,
         ]
-        test_cwd = UNIT_ROOT
+        test_cwd = unit_root
         test_stderr = None
     else:
         test_command = [*E2E_RUNNERS[e2e_test.suffix], e2e_test, test_serial]
