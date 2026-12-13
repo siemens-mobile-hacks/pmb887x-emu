@@ -39,6 +39,8 @@ LG phones need `--device` and an EFA image: see [LG fullflash](docs/usage.md#rea
 # Documentation
 
 - [Usage](docs/usage.md): command line, OTP and EFA, keyboard, startup scenarios, accessories, GSM network
+- [Serial ports](docs/usage.md#serial)
+- [Bluetooth examples](docs/usage.md#bluetooth)
 - [SIM cards](docs/sim-card.md)
 - [Debug output](docs/debug-output.md)
 - [Fullflash recalculation](docs/recalc-siemens-fullflash.md)

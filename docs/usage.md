@@ -1,108 +1,16 @@
 # Usage
 
 ## Command line
-```
-Usage: pmb887x-emu [--help] [--version] [--device VAR] --fullflash VAR [--rw] [--flash-0-otp0 VAR] [--flash-0-otp1 VAR] [--flash-0-otp0-file VAR] [--flash-0-otp1-file VAR] [--flash-0-efa-file VAR] [--flash-1-otp0 VAR] [--flash-1-otp1 VAR] [--flash-1-otp0-file VAR] [--flash-1-otp1-file VAR] [--flash-1-efa-file VAR] [--flash-2-otp0 VAR] [--flash-2-otp1 VAR] [--flash-2-otp0-file VAR] [--flash-2-otp1-file VAR] [--flash-2-efa-file VAR] [--flash-3-otp0 VAR] [--flash-3-otp1 VAR] [--flash-3-otp0-file VAR] [--flash-3-otp1-file VAR] [--flash-3-efa-file VAR] [--siemens-esn VAR] [--siemens-imei VAR] [--siemens-recalc] [--sim VAR] [--sim-reader-name VAR] [--sim-imsi VAR] [--sim-operator VAR] [--startup VAR] [--serial VAR] [--usb-serial VAR] [--usb-ip VAR] [--usb-auto-attach] [--usartd] [--wait-for-serial] [--gdb] [--trace VAR] [--trace-io VAR] [--trace-log VAR] [--trace-time] [--qemu-monitor VAR] [--qemu-accel VAR] [--qemu-icount VAR] [--qemu-run-with-gdb] [--qemu-stop-on-exception] [--qemu-debug VAR]
 
-Generic emulator for PMB887X-based mobile phones.
-
-Optional arguments:
-  -h, --help                              shows help message and exits
-  -v, --version                           prints version information and exits
-
-Main options (detailed usage):
-  -d, --device                            Device name or path to a custom board TOML file (detected from the fullflash by default) [nargs=0..1] [default: ""]
-  -f, --fullflash                         Path to the fullflash.bin file [required]
-  --rw                                    Allow writing to fullflash.bin (dangerous!)
-
-OTP options (detailed usage):
-  --flash-otp0, --flash-0-otp0            NOR flash OTP0 data in HEX [nargs=0..1] [default: ""]
-  --flash-otp1, --flash-0-otp1            NOR flash OTP1 data in HEX [nargs=0..1] [default: ""]
-  --flash-otp0-file, --flash-0-otp0-file  Raw NOR flash OTP0 file [nargs=0..1] [default: ""]
-  --flash-otp1-file, --flash-0-otp1-file  Raw NOR flash OTP1 file [nargs=0..1] [default: ""]
-  --flash-efa-file, --flash-0-efa-file    Raw NOR flash EFA file [nargs=0..1] [default: ""]
-  --flash-1-otp0                          NOR flash OTP0 data in HEX [nargs=0..1] [default: ""]
-  --flash-1-otp1                          NOR flash OTP1 data in HEX [nargs=0..1] [default: ""]
-  --flash-1-otp0-file                     Raw NOR flash OTP0 file [nargs=0..1] [default: ""]
-  --flash-1-otp1-file                     Raw NOR flash OTP1 file [nargs=0..1] [default: ""]
-  --flash-1-efa-file                      Raw NOR flash EFA file [nargs=0..1] [default: ""]
-  --flash-2-otp0                          NOR flash OTP0 data in HEX [nargs=0..1] [default: ""]
-  --flash-2-otp1                          NOR flash OTP1 data in HEX [nargs=0..1] [default: ""]
-  --flash-2-otp0-file                     Raw NOR flash OTP0 file [nargs=0..1] [default: ""]
-  --flash-2-otp1-file                     Raw NOR flash OTP1 file [nargs=0..1] [default: ""]
-  --flash-2-efa-file                      Raw NOR flash EFA file [nargs=0..1] [default: ""]
-  --flash-3-otp0                          NOR flash OTP0 data in HEX [nargs=0..1] [default: ""]
-  --flash-3-otp1                          NOR flash OTP1 data in HEX [nargs=0..1] [default: ""]
-  --flash-3-otp0-file                     Raw NOR flash OTP0 file [nargs=0..1] [default: ""]
-  --flash-3-otp1-file                     Raw NOR flash OTP1 file [nargs=0..1] [default: ""]
-  --flash-3-efa-file                      Raw NOR flash EFA file [nargs=0..1] [default: ""]
-  --siemens-esn                           Siemens flash ESN (HEX) [nargs=0..1] [default: "12345678"]
-  --siemens-imei                          Siemens flash IMEI (number) [nargs=0..1] [default: "490154203237518"]
-  --siemens-recalc                        Recalculate the fullflash security keys instead of recovering its original OTP
-
-SIM options (detailed usage):
-  --sim                                   SIM source: virtual, none, or reader [nargs=0..1] [default: "virtual"]
-  --sim-reader-name                       Exact PC/SC reader name for --sim reader (uses the first reader with a card by default) [nargs=0..1] [default: ""]
-  --sim-imsi                              Virtual SIM IMSI (15 decimal digits; derived from --sim-operator by default) [nargs=0..1] [default: ""]
-  --sim-operator                          Virtual SIM operator code as MCC+MNC (5 or 6 decimal digits) [nargs=0..1] [default: "00101"]
-
-Memory card options (detailed usage):
-  --sdcard                                SD card image, or a directory presented as a FAT16 card whose changes are lost on exit
-  --sdcard-type                           Card in the slot: sd (SDSC, SDHC or SDXC by image size) or mmc
-
-Startup options (detailed usage):
-  --startup                               Startup scenario from the board config [nargs=0..1] [default: "ONLINE"]
-
-Accessory options (detailed usage):
-  --accessory                             Accessory from the board config plugged into the system connector
-
-GSM options (detailed usage):
-  --gsm-osmotrx                           Act as the transceiver of osmo-bts-trx: HOST:PORT for the CLOCK, TRXC, and TRXD ports PORT..PORT+2
-  --gsm-trxmux                            Join the cell of a TRX multiplexer shared by several emulators: HOST:PORT
-  --gsm-off                               No GSM network: the phone receives no signal
-  --gsm-arfcn                             Channel of the built-in cell: a GSM850, GSM900, or DCS1800 ARFCN, or PCS1900 with --gsm-pcs1900 (default 512)
-  --gsm-pcs1900                           --gsm-arfcn is a PCS1900 channel
-  --gsm-gsmtap                            Send the built-in cell's air traffic as GSMTAP to HOST, UDP port 4729
-
-Serial options (detailed usage):
-  --serial                                Connect host serial port to QEMU
-  --usb-serial                            Connect the virtual USB host to a serial port or QEMU chardev
-  --usb-ip                                Export the USB device over USB/IP on HOST:PORT
-  --usb-auto-attach                       Attach the local USB/IP client on enumeration
-  --usartd                                Connect to usartd.pl in QEMU
-  -W, --wait-for-serial                   Wait for first byte on serial port
-
-Trace options (detailed usage):
-  --gdb                                   Run firmware with GDB
-  -D, --trace                             Debug channels for logs and register accesses, for example '*,-DSP.*' or 'USART0,LCD0'
-  --trace-io                              Debug channels for register accesses only
-  --trace-log                             Debug channels for logs only
-  --trace-time                            Prefix debug lines with the emulated time
-
-QEMU options (detailed usage):
-  --qemu-monitor                          QEMU monitor
-  --no-quirks                             Disable board quirks that hide firmware races on the faster emulated CPU
-  --qemu-accel                            QEMU -accel options (default: tcg,vcpu-timers=on,cross-page-links=on, or tcg with --qemu-icount)
-  --qemu-icount                           QEMU -icount options, for example shift=3,sleep=off
-  --qemu-run-with-gdb                     Run emulator using GDB (debug)
-  -E, --qemu-stop-on-exception            Stop QEMU on ARM exception
-  --qemu-debug                            QEMU -d log items added to cpu_reset,cpu_exit,guest_errors,unimp, for example 'int'
+```sh
+pmb887x-emu --help
+pmb887x-emu -f EL71.bin
+pmb887x-emu -f EL71.bin --siemens-esn=12345678 --siemens-imei=490154203237518
 ```
 
-**Some useful examples:**
-
-1. Running a Siemens fullflash with automatic OTP recovery
-```
-pmb887x-emu --fullflash EL71.bin
-```
-
-The device is detected from the fullflash: Siemens fullflashes by their model metadata, other fullflashes by the `board.patterns` of the board files.
-Use `--device` to override the detected device or to run a custom board file.
-
-2. Running fullflash with your own ESN and IMEI
-```
-pmb887x-emu --fullflash EL71.bin --siemens-esn=12345678 --siemens-imei=490154203237518
-```
+The launcher detects the board from Siemens model metadata or the board's `patterns`.
+Use `--device` to override detection or load a custom board file.
+Use `--dry-run` to print the QEMU command without launching QEMU or connecting to `btvirt`.
 
 ## OTP and EFA
 
@@ -238,36 +146,227 @@ Use `none` to leave the connector empty.
 
 Other boards have no accessories yet.
 
+## Serial
+
+```sh
+pmb887x-emu -f EL71.bin --serial /dev/ttyUSB0
+pmb887x-emu -d generic-pmb8876 --serial USART0=stdio --serial USART1=/dev/ttyUSB0 --serial USIF=pty
+pmb887x-emu -f EL71.bin --accessory usb-cable --serial USART0=/dev/tnt0 --serial USB=/dev/tnt2
+```
+
+Repeat `--serial PORT=BACKEND` in any order.
+
+| Port | Availability |
+| --- | --- |
+| `USART0` | Default when you omit `PORT=`. Reserved by `--usartd`. |
+| `USART1` | Used by Bluetooth on the EL71. |
+| `USIF` | PMB8876 only. |
+| `USB` | Requires a connected USB cable. Mutually exclusive with [USB/IP](#usb). |
+
+For USART0, USART1 and USIF, use a device path such as `/dev/ttyUSB0` or `COM4`, or select `stdio`, `pty` or `null`.
+USB uses the built-in CDC ACM and Siemens DCA-140 drivers and discards input until the modem is ready.
+
+QEMU assigns positional `-serial` arguments to USART0, USART1 and USIF in that order.
+Use `none` to skip USART0 and connect USART1 directly through QEMU.
+
+```sh
+pmb887x-emu -d generic-pmb8876 -- -serial none -serial /dev/ttyUSB0
+```
+
+## Bluetooth
+
+Enable Bluetooth and visibility on the EL71.
+
+### Virtual Linux adapter
+
+Grant the active local user access to `/dev/vhci` for `--bt-vhci` or [a shared adapter](#shared-adapter).
+
+```sh
+echo 'SUBSYSTEM=="misc", KERNEL=="vhci", TAG+="uaccess", OPTIONS+="static_node=vhci"' | sudo tee /etc/udev/rules.d/70-vhci.rules
+echo hci_vhci | sudo tee /etc/modules-load.d/hci_vhci.conf
+sudo udevadm control --reload-rules
+sudo modprobe hci_vhci
+sudo udevadm trigger --action=add --subsystem-match=misc --sysname-match=vhci
+sudo udevadm settle
+getfacl /dev/vhci
+```
+
+Create an adapter for the lifetime of one emulator.
+
+```sh
+pmb887x-emu -f EL71.bin --bt-vhci
+```
+
+In another terminal, run `bluetoothctl` and select the new adapter.
+
+```text
+list
+select <adapter-address>
+power on
+scan bredr
+```
+
+### Shared adapter
+
+Choose one of the two setups below to keep a Linux adapter running across emulator restarts.
+Each phone gets its own controller on the same virtual network.
+Use flash images with distinct Bluetooth addresses.
+
+```sh
+mkdir -p ~/.config/systemd/user
+```
+
+#### BlueZ with btvirt
+
+```sh
+# Arch Linux (AUR, stable or git)
+yay -S btvirt
+# or: yay -S btvirt-git
+
+# Debian 13
+sudo apt install bluez-test-tools
+```
+
+On Linux, the launcher selects `/tmp/bt-server-bredr` at startup if the socket belongs to the current user.
+An explicit Bluetooth backend takes precedence.
+If the connection fails, the emulator starts without it.
+
+Save `~/.config/systemd/user/btvirt.service`.
+
+```ini
+[Unit]
+Description=Shared BlueZ adapter
+
+[Service]
+UMask=0077
+ExecStart=/usr/bin/btvirt -B -l1 -s
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+```
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now btvirt.service
+
+pmb887x-emu -f EL71-A.bin &
+pmb887x-emu -f EL71-B.bin
+```
+
+#### RootCanal with btproxy
+
+RootCanal runs the virtual network on TCP port 6402.
+BlueZ's `btproxy` connects the Linux adapter to it.
+
+```sh
+# Arch Linux (x86-64)
+sudo pacman -S bluez-utils uv
+```
+
+Save `~/.config/systemd/user/rootcanal.service`.
+
+```ini
+[Unit]
+Description=RootCanal Bluetooth network
+
+[Service]
+ExecStart=/usr/bin/uv run --no-project --with rootcanal python -m rootcanal
+Restart=on-failure
+RestartSec=5
+```
+
+Save `~/.config/systemd/user/btproxy.service`.
+The proxy retries while `uv` downloads RootCanal on first use.
+
+```ini
+[Unit]
+Description=Linux Bluetooth adapter for RootCanal
+Wants=rootcanal.service
+After=rootcanal.service
+
+[Service]
+ExecStart=/usr/bin/btproxy -c 127.0.0.1 -p 6402
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+```
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now btproxy.service
+bluetoothctl list
+
+pmb887x-emu -f EL71-A.bin --bt-rootcanal 127.0.0.1:6402 &
+pmb887x-emu -f EL71-B.bin --bt-rootcanal 127.0.0.1:6402
+```
+
+### Other controllers
+
+```sh
+# Dedicated Linux USB adapter (power off hci1 first)
+# Terminal 1
+sudo modprobe btusb
+sudo btproxy -i hci1 --unix="$XDG_RUNTIME_DIR/bt-hci1"
+
+# Terminal 2
+pmb887x-emu -f EL71.bin --bt-socket "$XDG_RUNTIME_DIR/bt-hci1" -- -global brf6150.external-radio=on
+
+# H4 server without WRITE_BD_ADDR support
+pmb887x-emu -f EL71.bin --bt-socket 127.0.0.1:6402
+```
+
+For a virtual USB Bluetooth adapter, [set up USB/IP](#linux-usbip-setup) first.
+
+```sh
+sudo modprobe btusb
+pmb887x-emu -f EL71.bin --bt-usb-ip 127.0.0.1:3241
+```
+
 ## USB
 
-Choose one USB backend per phone.
-Both work independently of the UART option `--serial`.
-On phones with a system connector, plug in `usb-cable` with `--accessory usb-cable` or from the running emulator.
-
-Use the built-in CDC ACM and Siemens DCA-140 drivers to connect the phone's USB modem to a serial port.
-The virtual host discards serial input while the USB modem is disconnected or still being configured.
+Use [Serial](#serial) for the modem or USB/IP for the whole phone.
+With `--usb-ip` alone, QEMU listens on a free port on `127.0.0.1` and prints the address.
 
 ```sh
-pmb887x-emu --fullflash EL71.bin --accessory usb-cable --usb-serial /dev/tnt0
+pmb887x-emu -f EL71.bin --accessory usb-cable --usb-ip
 ```
 
-To use the operating system's USB drivers, export the device over USB/IP.
+On Linux, the launcher enables automatic attachment for both `--usb-ip` and `--bt-usb-ip`.
+If `usbip attach` fails, QEMU keeps running.
+To attach manually or use another client, specify a fixed port and disable automatic attachment.
 
 ```sh
-pmb887x-emu --fullflash EL71.bin --accessory usb-cable --usb-ip 127.0.0.1:3240
-```
+# Terminal 1
+pmb887x-emu -f EL71.bin --accessory usb-cable --usb-ip 127.0.0.1:3240 --no-usb-auto-attach
 
-On Linux, load `vhci_hcd` and attach once the phone appears in the device list.
-
-```sh
+# Terminal 2
 sudo modprobe vhci_hcd
 usbip list -r 127.0.0.1
 sudo usbip attach -r 127.0.0.1 -b 1-1
 ```
 
-Add `--usb-auto-attach` to the emulator command to run `usbip attach` automatically on each cable connection.
-This requires `usbip` on the emulator's PATH and permission to import devices.
-Disconnecting the emulated cable or stopping QEMU releases the import.
+### Linux USB/IP setup
+
+Install `usbip` on the emulator's PATH.
+The following rules let the current user import USB devices from any USB/IP server without sudo.
+
+```sh
+user=$(id -un)
+echo vhci_hcd | sudo tee /etc/modules-load.d/vhci_hcd.conf
+echo "d /run/vhci_hcd 0700 $user root -" | sudo tee /etc/tmpfiles.d/usbip.conf
+sudo systemd-tmpfiles --create /etc/tmpfiles.d/usbip.conf
+sudo tee /etc/udev/rules.d/70-usbip-vhci.rules <<EOF
+ACTION=="bind", SUBSYSTEM=="platform", KERNEL=="vhci_hcd.0", DRIVER=="vhci_hcd", RUN+="/usr/bin/chown $user /sys%p/attach"
+EOF
+sudo udevadm control --reload-rules
+sudo modprobe vhci_hcd
+sudo udevadm trigger --action=bind --subsystem-match=platform --sysname-match=vhci_hcd.0
+sudo udevadm settle
+```
 
 ## GSM network
 
