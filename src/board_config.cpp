@@ -124,17 +124,30 @@ std::optional<std::string> findBoardByAlias(const std::filesystem::path &boardDi
 	return devices[0];
 }
 
-std::string getBoardPlatform(const std::filesystem::path &configPath) {
-	std::filesystem::path path = configPath;
-	for (int depth = 0; depth <= BOARD_CONFIG_MAX_EXTENDS; depth++) {
-		toml::table config = parseBoardConfig(path);
-		if (auto platform = config["board"]["platform"].value<std::string>())
-			return *platform;
+static std::optional<std::string> findBoardPlatform(const std::filesystem::path &path, int depth) {
+	if (depth > BOARD_CONFIG_MAX_EXTENDS)
+		throw std::runtime_error(path.string() + ": too many nested extends");
 
-		auto extends = config["board"]["extends"].value<std::string>();
-		if (!extends)
-			return "";
-		path = path.parent_path() / *extends;
+	toml::table config = parseBoardConfig(path);
+	if (auto platform = config["board"]["platform"].value<std::string>())
+		return platform;
+
+	auto bases = config["board"]["extends"];
+	if (!bases)
+		return std::nullopt;
+	if (auto name = bases.value<std::string>())
+		return findBoardPlatform(path.parent_path() / *name, depth + 1);
+
+	auto *paths = bases.as_array();
+	if (!paths || (!paths->empty() && !paths->is_homogeneous(toml::node_type::string)))
+		throw std::runtime_error(path.string() + ": board.extends must be a path or an array of paths");
+	for (size_t i = paths->size(); i > 0; --i) {
+		if (auto platform = findBoardPlatform(path.parent_path() / (*paths)[i - 1].as_string()->get(), depth + 1))
+			return platform;
 	}
-	throw std::runtime_error(configPath.string() + ": too many nested extends");
+	return std::nullopt;
+}
+
+std::string getBoardPlatform(const std::filesystem::path &configPath) {
+	return findBoardPlatform(configPath, 0).value_or("");
 }

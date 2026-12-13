@@ -79,3 +79,14 @@ TEST_CASE("Board platform is inherited through extends") {
 	CHECK(getBoardPlatform(BOARD_DIR "/siemens-s66.toml") == "siemens");
 	CHECK(getBoardPlatform(BOARD_DIR "/siemens-sl98.toml") == "apoxi");
 }
+
+TEST_CASE("Later board bases override earlier platforms and may omit the platform") {
+	auto dir = std::filesystem::temp_directory_path() / "pmb887x-emu-board-platform";
+	REQUIRE(std::filesystem::create_directory(dir));
+	std::ofstream(dir / "first.toml") << "board.platform = 'siemens'";
+	std::ofstream(dir / "second.toml") << "board.platform = 'apoxi'";
+	std::ofstream(dir / "usb.toml") << "peripheral.USB_PORT.type = 'usb-slave-port'";
+	std::ofstream(dir / "board.toml") << "board.extends = ['first.toml', 'second.toml', 'usb.toml']";
+	CHECK(getBoardPlatform(dir / "board.toml") == "apoxi");
+	std::filesystem::remove_all(dir);
+}
