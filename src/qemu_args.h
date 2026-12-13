@@ -15,3 +15,13 @@ std::vector<std::string> getQemuSerialArguments(
 	const std::optional<std::string> &usbIp = std::nullopt,
 	bool usbAutoAttach = false
 );
+
+struct BluetoothOptions {
+	bool vhci = false;
+	std::optional<std::string> socket = std::nullopt;
+	std::optional<std::string> rootcanal = std::nullopt;
+	std::optional<std::string> usbIp = std::nullopt;
+	bool usbAutoAttach = false;
+};
+
+std::vector<std::string> getQemuBluetoothArguments(const BluetoothOptions &bt, int *btvirtFd = nullptr);

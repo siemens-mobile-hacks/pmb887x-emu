@@ -5,6 +5,13 @@
 #include <set>
 #include <stdexcept>
 
+#ifdef __linux__
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+#endif
+
 std::vector<std::string> getQemuClockArguments(
 	const std::optional<std::string> &accel,
 	const std::optional<std::string> &icount
@@ -82,4 +89,70 @@ std::vector<std::string> getQemuSerialArguments(
 	if (usbIp || ports.contains("USB"))
 		arguments.insert(arguments.end(), { "-global", "usb-slave-port.host=usb-host" });
 	return arguments;
+}
+
+#ifdef __linux__
+static int connectBtvirt() {
+	sockaddr_un address = { .sun_family = AF_UNIX, .sun_path = "/tmp/bt-server-bredr" };
+	struct stat st;
+	if (lstat(address.sun_path, &st) || !S_ISSOCK(st.st_mode) || st.st_uid != geteuid())
+		return -1;
+
+	int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0);
+	if (fd < 0)
+		return -1;
+	if (connect(fd, (sockaddr *) &address, sizeof(address)) < 0) {
+		close(fd);
+		return -1;
+	}
+	return fd;
+}
+#endif
+
+std::vector<std::string> getQemuBluetoothArguments(const BluetoothOptions &bt, [[maybe_unused]] int *btvirtFd) {
+	const auto &[vhci, socket, rootcanal, usbIp, usbAutoAttach] = bt;
+	if (socket && rootcanal)
+		throw std::invalid_argument("--bt-rootcanal and --bt-socket are mutually exclusive");
+	const auto &endpoint = rootcanal ? rootcanal : socket;
+	if (vhci && (endpoint || usbIp))
+		throw std::invalid_argument("--bt-vhci requires exclusive use of the Bluetooth backend");
+
+	std::string backend;
+	if (endpoint) {
+		auto separator = endpoint->rfind(':');
+		if (separator == std::string::npos) {
+			backend = "socket,path=" + escapeQemuOptionValue(*endpoint);
+		} else {
+			backend = "socket,nodelay=on,host=" + escapeQemuOptionValue(endpoint->substr(0, separator)) +
+				",port=" + escapeQemuOptionValue(endpoint->substr(separator + 1));
+		}
+	} else if (vhci) {
+		backend = "btvirt-vhci";
+#ifdef __linux__
+	} else if (usbIp) {
+		backend = "btvirt";
+	} else if (btvirtFd) {
+		*btvirtFd = connectBtvirt();
+		if (*btvirtFd < 0)
+			return {};
+		backend = "socket,fd=" + std::to_string(*btvirtFd);
+#else
+	} else if (usbIp) {
+		throw std::invalid_argument("--bt-usb-ip requires an H4 server on this platform");
+#endif
+	} else {
+		return {};
+	}
+
+	std::vector<std::string> args = { "-chardev", backend + ",id=bt-hci", "-global", "brf6150.hci=bt-hci" };
+	if (rootcanal)
+		args.insert(args.end(), { "-global", "brf6150.hci-address-extension=on" });
+	if (usbIp) {
+		args.insert(args.end(), {
+			"-chardev", backend + ",id=bt-usb-hci",
+			"-object", usbIpHost("bt-ip", *usbIp, usbAutoAttach),
+			"-object", "usb-slave-bluetooth,id=bt-usb,host=bt-ip,chardev=bt-usb-hci"
+		});
+	}
+	return args;
 }

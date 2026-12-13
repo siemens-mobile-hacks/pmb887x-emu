@@ -259,6 +259,25 @@ int main(int argc, char *argv[]) {
 		.append()
 		.nargs(1);
 
+	BluetoothOptions bt;
+#ifdef __linux__
+	program.add_argument("--bt-vhci")
+		.help("Create a virtual Linux Bluetooth adapter with btvirt")
+		.store_into(bt.vhci);
+#endif
+
+	program.add_argument("--bt-usb-ip")
+		.help("Export a Bluetooth adapter on the same virtual network over USB/IP on HOST:PORT")
+		.nargs(1);
+
+	program.add_argument("--bt-rootcanal")
+		.help("Connect to a RootCanal H4 server with address programming support on HOST:PORT")
+		.nargs(1);
+
+	program.add_argument("--bt-socket")
+		.help("Connect the Bluetooth controller to an H4 Unix socket or TCP HOST:PORT")
+		.nargs(1);
+
 	program.add_argument("--usb-ip")
 		.help("Export USB over USB/IP on HOST:PORT (default: a free loopback port)")
 		.default_value("127.0.0.1:0")
@@ -341,6 +360,11 @@ int main(int argc, char *argv[]) {
 		.help("Stop QEMU on ARM exception")
 		.default_value(false)
 		.implicit_value(true);
+
+	bool dryRun = false;
+	program.add_argument("--dry-run")
+		.help("Print the QEMU command without starting QEMU or connecting to btvirt")
+		.store_into(dryRun);
 
 	program.add_argument("--qemu-debug")
 		.help("QEMU -d log items added to cpu_reset,cpu_exit,guest_errors,unimp, for example 'int'")
@@ -643,6 +667,7 @@ int main(int argc, char *argv[]) {
 		qemuArgs.emplace_back("-S");
 	}
 
+	int btvirtFd = -1;
 	try {
 		std::optional<std::string> usbIp;
 		if (program.is_used("--usb-ip"))
@@ -657,6 +682,13 @@ int main(int argc, char *argv[]) {
 			usbIp, usbAutoAttach
 		);
 		qemuArgs.insert(qemuArgs.end(), serial.begin(), serial.end());
+
+		bt.socket = program.present("--bt-socket");
+		bt.rootcanal = program.present("--bt-rootcanal");
+		bt.usbIp = program.present("--bt-usb-ip");
+		bt.usbAutoAttach = usbAutoAttach;
+		auto bluetooth = getQemuBluetoothArguments(bt, dryRun ? nullptr : &btvirtFd);
+		qemuArgs.insert(qemuArgs.end(), bluetooth.begin(), bluetooth.end());
 	} catch (const std::exception &error) {
 		spdlog::error("{}", error.what());
 		return 1;
@@ -689,8 +721,11 @@ int main(int argc, char *argv[]) {
 	spdlog::info("{}", joinStrings(qemuArgs, " "));
 	spdlog::info("---------------------------------------------------");
 
+	if (dryRun)
+		return 0;
+
 	try {
-		return executeProcess(qemuArgs);
+		return executeProcess(qemuArgs, btvirtFd);
 	} catch (const std::exception &error) {
 		spdlog::error("{}", error.what());
 		return 1;

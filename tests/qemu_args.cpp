@@ -88,3 +88,24 @@ TEST_CASE("QEMU serial arguments reject conflicting USB backends") {
 	CHECK_THROWS_AS(getQemuSerialArguments({ "USB=pty", "USB=null" }, false), std::invalid_argument);
 	CHECK_THROWS_AS(getQemuSerialArguments({ "USB=pty" }, false, "127.0.0.1:3240"), std::invalid_argument);
 }
+
+TEST_CASE("QEMU Bluetooth arguments connect an H4 controller") {
+	using Args = std::vector<std::string>;
+	CHECK(getQemuBluetoothArguments({}).empty());
+	CHECK(getQemuBluetoothArguments({ .socket = "/tmp/bt,0" }) == Args{
+		"-chardev", "socket,path=/tmp/bt,,0,id=bt-hci", "-global", "brf6150.hci=bt-hci"
+	});
+	CHECK(getQemuBluetoothArguments({ .rootcanal = "localhost:6402", .usbIp = "127.0.0.1:3241", .usbAutoAttach = true }) == Args{
+		"-chardev", "socket,nodelay=on,host=localhost,port=6402,id=bt-hci", "-global", "brf6150.hci=bt-hci",
+		"-global", "brf6150.hci-address-extension=on",
+		"-chardev", "socket,nodelay=on,host=localhost,port=6402,id=bt-usb-hci",
+		"-object", "usb-slave-usbip,id=bt-ip,listen=127.0.0.1:3241,auto-attach=on",
+		"-object", "usb-slave-bluetooth,id=bt-usb,host=bt-ip,chardev=bt-usb-hci"
+	});
+}
+
+TEST_CASE("QEMU Bluetooth arguments reject conflicting controllers") {
+	CHECK_THROWS_AS(getQemuBluetoothArguments({ .socket = "/tmp/bt", .rootcanal = "localhost:6402" }), std::invalid_argument);
+	CHECK_THROWS_AS(getQemuBluetoothArguments({ .vhci = true, .socket = "/tmp/bt" }), std::invalid_argument);
+	CHECK_THROWS_AS(getQemuBluetoothArguments({ .vhci = true, .usbIp = "localhost:3241" }), std::invalid_argument);
+}

@@ -15,4 +15,4 @@ static inline bool isWindows() {
 }
 
 void setEnvironmentVariable(const std::string &name, const std::string &value);
-int executeProcess(const std::vector<std::string> &argv);
+int executeProcess(const std::vector<std::string> &argv, int inheritedFd);

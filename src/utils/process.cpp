@@ -11,6 +11,7 @@
 #else
 #include <spawn.h>
 #include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 #if defined(__APPLE__)
@@ -18,7 +19,6 @@
 #include <mach-o/dyld.h>
 #elif defined(__linux__)
 #include <linux/limits.h>
-#include <unistd.h>
 #elif defined(__FreeBSD__)
 #include <sys/sysctl.h>
 #include <sys/types.h>
@@ -67,7 +67,7 @@ void setEnvironmentVariable(const std::string &name, const std::string &value) {
 #endif
 }
 
-int executeProcess(const std::vector<std::string> &argv) {
+int executeProcess(const std::vector<std::string> &argv, [[maybe_unused]] int inheritedFd) {
 	std::vector<char *> args;
 	args.reserve(argv.size() + 1);
 	for (const auto &arg : argv)
@@ -82,6 +82,8 @@ int executeProcess(const std::vector<std::string> &argv) {
 #else
 	pid_t pid;
 	int result = posix_spawnp(&pid, args[0], nullptr, nullptr, args.data(), environ);
+	if (inheritedFd >= 0)
+		close(inheritedFd);
 	if (result != 0)
 		throw std::runtime_error("posix_spawn failed");
 
