@@ -68,6 +68,10 @@ jobs:
           submodules: true
           fetch-depth: 0
 
+      - name: Fetch BlueZ
+        working-directory: qemu
+        run: git submodule update --init third_party/bluez
+
       - name: Install dependencies
         run: |
           sudo apt-get update
