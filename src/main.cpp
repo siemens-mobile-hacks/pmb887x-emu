@@ -261,6 +261,10 @@ int main(int argc, char *argv[]) {
 
 	BluetoothOptions bt;
 #ifdef __linux__
+	program.add_argument("--bt-hci")
+		.help("Take exclusive control of a Linux Bluetooth adapter such as hci1")
+		.nargs(1);
+
 	program.add_argument("--bt-vhci")
 		.help("Create a virtual Linux Bluetooth adapter with btvirt")
 		.store_into(bt.vhci);
@@ -683,6 +687,9 @@ int main(int argc, char *argv[]) {
 		);
 		qemuArgs.insert(qemuArgs.end(), serial.begin(), serial.end());
 
+#ifdef __linux__
+		bt.hci = program.present("--bt-hci");
+#endif
 		bt.socket = program.present("--bt-socket");
 		bt.rootcanal = program.present("--bt-rootcanal");
 		bt.usbIp = program.present("--bt-usb-ip");

@@ -104,6 +104,18 @@ TEST_CASE("QEMU Bluetooth arguments connect an H4 controller") {
 	});
 }
 
+TEST_CASE("QEMU Bluetooth arguments dedicate one Linux controller to the radio") {
+	using Args = std::vector<std::string>;
+	CHECK(getQemuBluetoothArguments({ .hci = "hci12" }) == Args{
+		"-chardev", "hci-linux,adapter=hci12,id=bt-hci",
+		"-global", "brf6150.hci=bt-hci", "-global", "brf6150.external-radio=on"
+	});
+	for (const auto *adapter : { "hci1,fd=4", "hci65535", "hci4294967296" })
+		CHECK_THROWS_AS(getQemuBluetoothArguments({ .hci = adapter }), std::invalid_argument);
+	CHECK_THROWS_AS(getQemuBluetoothArguments({ .hci = "hci1", .usbIp = "localhost:3241" }), std::invalid_argument);
+	CHECK_THROWS_AS(getQemuBluetoothArguments({ .hci = "hci1", .socket = "/tmp/bt" }), std::invalid_argument);
+}
+
 TEST_CASE("QEMU Bluetooth arguments reject conflicting controllers") {
 	CHECK_THROWS_AS(getQemuBluetoothArguments({ .socket = "/tmp/bt", .rootcanal = "localhost:6402" }), std::invalid_argument);
 	CHECK_THROWS_AS(getQemuBluetoothArguments({ .vhci = true, .socket = "/tmp/bt" }), std::invalid_argument);

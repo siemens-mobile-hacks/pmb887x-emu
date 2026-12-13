@@ -18,6 +18,7 @@ std::vector<std::string> getQemuSerialArguments(
 
 struct BluetoothOptions {
 	bool vhci = false;
+	std::optional<std::string> hci = std::nullopt;
 	std::optional<std::string> socket = std::nullopt;
 	std::optional<std::string> rootcanal = std::nullopt;
 	std::optional<std::string> usbIp = std::nullopt;

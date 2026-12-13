@@ -2,6 +2,7 @@
 #include "utils/process.h"
 #include "utils/string.h"
 
+#include <charconv>
 #include <set>
 #include <stdexcept>
 
@@ -110,15 +111,27 @@ static int connectBtvirt() {
 #endif
 
 std::vector<std::string> getQemuBluetoothArguments(const BluetoothOptions &bt, [[maybe_unused]] int *btvirtFd) {
-	const auto &[vhci, socket, rootcanal, usbIp, usbAutoAttach] = bt;
+	const auto &[vhci, hci, socket, rootcanal, usbIp, usbAutoAttach] = bt;
 	if (socket && rootcanal)
 		throw std::invalid_argument("--bt-rootcanal and --bt-socket are mutually exclusive");
 	const auto &endpoint = rootcanal ? rootcanal : socket;
 	if (vhci && (endpoint || usbIp))
 		throw std::invalid_argument("--bt-vhci requires exclusive use of the Bluetooth backend");
+	if (hci && (vhci || endpoint || usbIp))
+		throw std::invalid_argument("--bt-hci requires exclusive use of the Bluetooth backend");
 
 	std::string backend;
-	if (endpoint) {
+	if (hci) {
+		if (!hci->starts_with("hci"))
+			throw std::invalid_argument("--bt-hci expects an adapter such as hci1");
+		constexpr unsigned int HCI_DEV_NONE = 0xffff;
+		unsigned int index;
+		const char *end = hci->data() + hci->size();
+		auto [ptr, error] = std::from_chars(hci->data() + 3, end, index);
+		if (error != std::errc{} || ptr != end || index >= HCI_DEV_NONE)
+			throw std::invalid_argument("Invalid Bluetooth adapter: " + *hci);
+		backend = "hci-linux,adapter=" + *hci;
+	} else if (endpoint) {
 		auto separator = endpoint->rfind(':');
 		if (separator == std::string::npos) {
 			backend = "socket,path=" + escapeQemuOptionValue(*endpoint);
@@ -145,6 +158,8 @@ std::vector<std::string> getQemuBluetoothArguments(const BluetoothOptions &bt, [
 	}
 
 	std::vector<std::string> args = { "-chardev", backend + ",id=bt-hci", "-global", "brf6150.hci=bt-hci" };
+	if (hci)
+		args.insert(args.end(), { "-global", "brf6150.external-radio=on" });
 	if (rootcanal)
 		args.insert(args.end(), { "-global", "brf6150.hci-address-extension=on" });
 	if (usbIp) {

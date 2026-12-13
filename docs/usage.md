@@ -177,6 +177,29 @@ pmb887x-emu -d generic-pmb8876 -- -serial none -serial /dev/ttyUSB0
 
 Enable Bluetooth and visibility on the EL71.
 
+### Dedicated Linux adapter
+
+Use a spare adapter for `--bt-hci`.
+QEMU takes exclusive control of the adapter through `HCI_CHANNEL_USER`.
+This disconnects existing devices on that adapter.
+Linux regains control when QEMU closes the channel.
+
+Linux requires `CAP_NET_ADMIN` on the QEMU process.
+File capabilities apply to every launch of that binary and allow changes to host networking.
+Use a private build and check the adapter index after a reboot or reconnect.
+
+```sh
+qemu=build/qemu-install/bin/qemu-system-arm
+chmod 0700 "$qemu"
+sudo setcap cap_net_admin=ep "$qemu"
+ls /sys/class/bluetooth
+./build/pmb887x-emu -f EL71.bin --bt-hci hci1
+sudo setcap -r "$qemu"
+```
+
+Direct HCI works without BlueZ or `btproxy`.
+Only the built-in virtual controllers for `--bt-vhci` and standalone `--bt-usb-ip` require the `qemu/third_party/bluez` submodule at build time.
+
 ### Virtual Linux adapter
 
 Grant the active local user access to `/dev/vhci` for `--bt-vhci` or [a shared adapter](#shared-adapter).
