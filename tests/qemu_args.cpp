@@ -2,6 +2,7 @@
 
 #include "qemu_args.h"
 
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -16,4 +17,74 @@ TEST_CASE("QEMU clock arguments pass a custom accelerator unchanged") {
 TEST_CASE("QEMU clock arguments with icount drop vCPU timers") {
 	std::vector<std::string> expected = { "-accel", "tcg", "-icount", "shift=3,sleep=off" };
 	CHECK(getQemuClockArguments(std::nullopt, "shift=3,sleep=off") == expected);
+}
+
+TEST_CASE("QEMU UART arguments preserve positional slots after a named port") {
+	using Args = std::vector<std::string>;
+	CHECK(getQemuSerialArguments({ "/dev/a,b" }, false) ==
+		Args{ "-chardev", "serial,id=USART0,path=/dev/a,,b", "-serial", "none" });
+	CHECK(getQemuSerialArguments({ "stdio" }, false) == Args{ "-chardev", "stdio,id=USART0", "-serial", "none" });
+	CHECK(getQemuSerialArguments({ "chardev:debug" }, false) == Args{ "-serial", "chardev:debug" });
+}
+
+TEST_CASE("QEMU UART arguments connect usartd to USART0") {
+#ifdef _WIN32
+	std::string socket = "socket,id=USART0,host=127.0.0.1,port=11111";
+#else
+	std::string socket = "socket,id=USART0,path=/tmp/siemens.sock";
+#endif
+	CHECK(getQemuSerialArguments({}, true) == std::vector<std::string>{ "-chardev", socket, "-serial", "none" });
+}
+
+TEST_CASE("QEMU UART arguments bind each named port independently of order") {
+	using Args = std::vector<std::string>;
+	CHECK(getQemuSerialArguments({ "USIF=/dev/a=b,c", "USART1=pty", "stdio" }, false) == Args{
+		"-chardev", "serial,id=USIF,path=/dev/a=b,,c",
+		"-chardev", "pty,id=USART1",
+		"-chardev", "stdio,id=USART0", "-serial", "none"
+	});
+	CHECK(getQemuSerialArguments({ "USART0=COM4" }, false) == getQemuSerialArguments({ "COM4" }, false));
+	CHECK(getQemuSerialArguments({ "USART1=null" }, false) == Args{ "-chardev", "null,id=USART1" });
+	CHECK(getQemuSerialArguments({ "tcp:localhost:1234,server=on" }, false) ==
+		Args{ "-serial", "tcp:localhost:1234,server=on" });
+}
+
+TEST_CASE("QEMU UART arguments reject invalid or duplicate assignments") {
+	CHECK_THROWS_AS(getQemuSerialArguments({ "USART2=pty" }, false), std::invalid_argument);
+	CHECK_THROWS_AS(getQemuSerialArguments({ "USIF=" }, false), std::invalid_argument);
+	CHECK_THROWS_AS(getQemuSerialArguments({ "stdio", "USART0=null" }, false), std::invalid_argument);
+	CHECK_THROWS_AS(getQemuSerialArguments({ "USIF=pty", "USIF=null" }, false), std::invalid_argument);
+	CHECK_THROWS_AS(getQemuSerialArguments({ "USART0=pty" }, true), std::invalid_argument);
+}
+
+TEST_CASE("QEMU serial arguments keep USB independent of UART slots") {
+	using Args = std::vector<std::string>;
+	CHECK(getQemuSerialArguments({ "USB=tcp:localhost:1234,server=on", "stdio" }, false) == Args{
+		"-object", "usb-slave-virtual,id=usb-host",
+		"-object", "usb-virtual-serial,id=usb-serial,host=usb-host,path=tcp:localhost:1234,,server=on",
+		"-chardev", "stdio,id=USART0", "-serial", "none",
+		"-global", "usb-slave-port.host=usb-host"
+	});
+	CHECK(getQemuSerialArguments({ "USART1=pty" }, false, "127.0.0.1:3240", true) == Args{
+		"-chardev", "pty,id=USART1",
+		"-object", "usb-slave-usbip,id=usb-host,listen=127.0.0.1:3240,auto-attach=on",
+		"-global", "usb-slave-port.host=usb-host"
+	});
+}
+
+TEST_CASE("QEMU USB/IP supports a free port with or without a local client") {
+	using Args = std::vector<std::string>;
+	CHECK(getQemuSerialArguments({}, false, "127.0.0.1:0", false) == Args{
+		"-object", "usb-slave-usbip,id=usb-host,listen=127.0.0.1:0", "-global", "usb-slave-port.host=usb-host"
+	});
+	CHECK(getQemuSerialArguments({}, false, "127.0.0.1:0", true) == Args{
+		"-object", "usb-slave-usbip,id=usb-host,listen=127.0.0.1:0,auto-attach=on", "-global", "usb-slave-port.host=usb-host"
+	});
+	CHECK(getQemuSerialArguments({}, false, std::nullopt, true).empty());
+}
+
+TEST_CASE("QEMU serial arguments reject conflicting USB backends") {
+	CHECK_THROWS_AS(getQemuSerialArguments({ "USB=" }, false), std::invalid_argument);
+	CHECK_THROWS_AS(getQemuSerialArguments({ "USB=pty", "USB=null" }, false), std::invalid_argument);
+	CHECK_THROWS_AS(getQemuSerialArguments({ "USB=pty" }, false, "127.0.0.1:3240"), std::invalid_argument);
 }

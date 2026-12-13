@@ -6,6 +6,7 @@ add_executable(
 	../src/board_config.cpp
 	../src/qemu_args.cpp
 	../src/utils/file.cpp
+	../src/utils/string.cpp
 )
 target_include_directories(unit-tests PRIVATE "${CMAKE_SOURCE_DIR}/src")
 target_compile_definitions(unit-tests PRIVATE BOARD_DIR="${CMAKE_SOURCE_DIR}/bsp/lib/data/board")

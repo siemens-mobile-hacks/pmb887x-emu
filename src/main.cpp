@@ -44,7 +44,6 @@ struct SimOptions {
 	std::string storage;
 };
 
-static std::string escapeQemuOptionValue(const std::string &value);
 static std::string getSimDevice(const SimOptions &sim);
 
 struct FlashBankOptions {
@@ -256,19 +255,17 @@ int main(int argc, char *argv[]) {
 	program.add_group("Serial options");
 
 	program.add_argument("--serial")
-		.help("Connect host serial port to QEMU")
-		.nargs(1);
-
-	program.add_argument("--usb-serial")
-		.help("Connect the virtual USB host to a serial port or QEMU chardev")
+		.help("Connect [PORT=]BACKEND to USART0 (default), USART1, USIF or USB")
+		.append()
 		.nargs(1);
 
 	program.add_argument("--usb-ip")
-		.help("Export the USB device over USB/IP on HOST:PORT")
-		.nargs(1);
+		.help("Export USB over USB/IP on HOST:PORT (default: a free loopback port)")
+		.default_value("127.0.0.1:0")
+		.nargs(argparse::nargs_pattern::optional);
 
-	program.add_argument("--usb-auto-attach")
-		.help("Attach the local USB/IP client on enumeration")
+	program.add_argument("--no-usb-auto-attach")
+		.help("Disable automatic local USB/IP attachment on Linux")
 		.default_value(false)
 		.implicit_value(true);
 
@@ -646,43 +643,23 @@ int main(int argc, char *argv[]) {
 		qemuArgs.emplace_back("-S");
 	}
 
-	if (program.present("--usb-serial") && program.present("--usb-ip")) {
-		spdlog::error("--usb-serial and --usb-ip are mutually exclusive");
+	try {
+		std::optional<std::string> usbIp;
+		if (program.is_used("--usb-ip"))
+			usbIp = program.get<std::string>("--usb-ip");
+#ifdef __linux__
+		bool usbAutoAttach = !program.get<bool>("--no-usb-auto-attach");
+#else
+		bool usbAutoAttach = false;
+#endif
+		auto serial = getQemuSerialArguments(
+			program.get<std::vector<std::string>>("--serial"), program.get<bool>("--usartd"),
+			usbIp, usbAutoAttach
+		);
+		qemuArgs.insert(qemuArgs.end(), serial.begin(), serial.end());
+	} catch (const std::exception &error) {
+		spdlog::error("{}", error.what());
 		return 1;
-	}
-	if (program.get<bool>("--usb-auto-attach") && !program.present("--usb-ip")) {
-		spdlog::error("--usb-auto-attach requires --usb-ip");
-		return 1;
-	}
-	if (program.present("--usb-serial") || program.present("--usb-ip")) {
-		qemuArgs.emplace_back("-object");
-		if (program.present("--usb-serial")) {
-			qemuArgs.emplace_back("usb-slave-virtual,id=usb-host");
-			qemuArgs.emplace_back("-object");
-			qemuArgs.emplace_back("usb-virtual-serial,id=usb-serial,host=usb-host,path=" +
-				escapeQemuOptionValue(program.get<std::string>("--usb-serial")));
-		} else {
-			std::string host = "usb-slave-usbip,id=usb-host,listen=" +
-				escapeQemuOptionValue(program.get<std::string>("--usb-ip"));
-			if (program.get<bool>("--usb-auto-attach"))
-				host += ",auto-attach=on";
-			qemuArgs.emplace_back(host);
-		}
-		qemuArgs.emplace_back("-global");
-		qemuArgs.emplace_back("usb-slave-port.host=usb-host");
-	}
-
-	if (program.present("--serial")) {
-		qemuArgs.emplace_back("-serial");
-		qemuArgs.emplace_back(program.get<std::string>("--serial"));
-	} else if (program.get<bool>("--usartd")) {
-		if (isWindows()) {
-			qemuArgs.emplace_back("-serial");
-			qemuArgs.emplace_back("tcp:127.0.0.1:11111");
-		} else {
-			qemuArgs.emplace_back("-serial");
-			qemuArgs.emplace_back("unix:/tmp/siemens.sock");
-		}
 	}
 
 	if (program.present("--qemu-monitor")) {
@@ -718,16 +695,6 @@ int main(int argc, char *argv[]) {
 		spdlog::error("{}", error.what());
 		return 1;
 	}
-}
-
-static std::string escapeQemuOptionValue(const std::string &value) {
-	std::string escaped;
-	for (char c : value) {
-		escaped += c;
-		if (c == ',')
-			escaped += ',';
-	}
-	return escaped;
 }
 
 static void appendQemuOption(std::string &device, const char *name, const std::string &value) {

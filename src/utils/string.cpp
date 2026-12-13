@@ -23,3 +23,13 @@ std::string bytesToHex(const uint8_t *data, size_t size) {
 	}
 	return result;
 }
+
+std::string escapeQemuOptionValue(const std::string &value) {
+	std::string escaped;
+	for (char c : value) {
+		escaped += c;
+		if (c == ',')
+			escaped += ',';
+	}
+	return escaped;
+}

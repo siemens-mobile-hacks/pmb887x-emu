@@ -1,4 +1,9 @@
 #include "qemu_args.h"
+#include "utils/process.h"
+#include "utils/string.h"
+
+#include <set>
+#include <stdexcept>
 
 std::vector<std::string> getQemuClockArguments(
 	const std::optional<std::string> &accel,
@@ -11,5 +16,70 @@ std::vector<std::string> getQemuClockArguments(
 		arguments.emplace_back("-icount");
 		arguments.emplace_back(*icount);
 	}
+	return arguments;
+}
+
+static std::string usbIpHost(const std::string &id, const std::string &address, bool autoAttach) {
+	auto listen = escapeQemuOptionValue(address);
+	return "usb-slave-usbip,id=" + id + ",listen=" + listen + (autoAttach ? ",auto-attach=on" : "");
+}
+
+std::vector<std::string> getQemuSerialArguments(
+	const std::vector<std::string> &serial,
+	bool usartd,
+	const std::optional<std::string> &usbIp,
+	bool usbAutoAttach
+) {
+	std::vector<std::string> arguments;
+	std::set<std::string> ports;
+	if (usartd) {
+		ports.insert("USART0");
+		arguments.emplace_back("-chardev");
+		arguments.emplace_back(isWindows() ? "socket,id=USART0,host=127.0.0.1,port=11111" : "socket,id=USART0,path=/tmp/siemens.sock");
+		arguments.insert(arguments.end(), { "-serial", "none" });
+	}
+
+	for (const auto &spec : serial) {
+		auto separator = spec.find_first_of("=,:/\\");
+		bool named = separator != std::string::npos && spec[separator] == '=';
+		auto port = named ? spec.substr(0, separator) : "USART0";
+		auto backend = named ? spec.substr(separator + 1) : spec;
+		if (port != "USART0" && port != "USART1" && port != "USIF" && port != "USB")
+			throw std::invalid_argument("Unknown --serial port: " + port);
+		if (backend.empty())
+			throw std::invalid_argument("Missing --serial backend for " + port);
+		if (!ports.insert(port).second)
+			throw std::invalid_argument("Duplicate serial connection for " + port);
+
+		if (port == "USB") {
+			if (usbIp)
+				throw std::invalid_argument("--serial USB=... and --usb-ip are mutually exclusive");
+			arguments.insert(arguments.end(), {
+				"-object", "usb-slave-virtual,id=usb-host",
+				"-object", "usb-virtual-serial,id=usb-serial,host=usb-host,path=" + escapeQemuOptionValue(backend)
+			});
+			continue;
+		}
+
+		std::string chardev;
+		if (backend.starts_with("/dev/") || backend.starts_with("COM")) {
+			chardev = "serial,id=" + port + ",path=" + escapeQemuOptionValue(backend);
+		} else if (backend == "stdio" || backend == "pty" || backend == "null") {
+			chardev = backend + ",id=" + port;
+		} else if (!named) {
+			arguments.insert(arguments.end(), { "-serial", backend });
+			continue;
+		} else {
+			throw std::invalid_argument("Unsupported --serial backend for " + port + ": " + backend);
+		}
+		arguments.insert(arguments.end(), { "-chardev", chardev });
+		if (port == "USART0")
+			arguments.insert(arguments.end(), { "-serial", "none" });
+	}
+
+	if (usbIp)
+		arguments.insert(arguments.end(), { "-object", usbIpHost("usb-host", *usbIp, usbAutoAttach) });
+	if (usbIp || ports.contains("USB"))
+		arguments.insert(arguments.end(), { "-global", "usb-slave-port.host=usb-host" });
 	return arguments;
 }
