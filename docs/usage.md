@@ -327,17 +327,57 @@ pmb887x-emu -f EL71-A.bin --bt-rootcanal 127.0.0.1:6402 &
 pmb887x-emu -f EL71-B.bin --bt-rootcanal 127.0.0.1:6402
 ```
 
-### Other controllers
+### Dedicated USB adapter with btproxy
+
+Use this setup if a separate service manages the adapter.
+Keep the adapter powered off in the desktop Bluetooth settings.
+`btproxy` takes control when the emulator connects and releases it on disconnect.
+Only one emulator can use the adapter at a time.
+
+#### Manual start
 
 ```sh
-# Dedicated Linux USB adapter (power off hci1 first)
 # Terminal 1
 sudo modprobe btusb
 sudo btproxy -i hci1 --unix="$XDG_RUNTIME_DIR/bt-hci1"
 
 # Terminal 2
 pmb887x-emu -f EL71.bin --bt-socket "$XDG_RUNTIME_DIR/bt-hci1" -- -global brf6150.external-radio=on
+```
 
+#### Start with systemd
+
+Save `/etc/systemd/system/btproxy@.service`.
+Members of `uucp` can connect to the socket.
+
+```ini
+[Unit]
+Description=Bluetooth proxy for %i
+BindsTo=sys-subsystem-bluetooth-devices-%i.device
+After=sys-subsystem-bluetooth-devices-%i.device bluetooth.service
+
+[Service]
+DynamicUser=yes
+Group=uucp
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
+RuntimeDirectory=btproxy-%i
+RuntimeDirectoryMode=0750
+ExecStartPre=/usr/bin/btmgmt -i %i power off
+ExecStart=/usr/bin/btproxy -i %i --unix=%t/btproxy-%i/hci
+
+[Install]
+WantedBy=sys-subsystem-bluetooth-devices-%i.device
+```
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now btproxy@hci1.service
+pmb887x-emu -f EL71.bin --bt-socket /run/btproxy-hci1/hci -- -global brf6150.external-radio=on
+```
+
+### Other controllers
+
+```sh
 # H4 server without WRITE_BD_ADDR support
 pmb887x-emu -f EL71.bin --bt-socket 127.0.0.1:6402
 ```
