@@ -13,7 +13,7 @@ import threading
 import tomllib
 
 from unit import E2E_ROOT, LOCK_HELD_ENV, acquire_run_lock, build_units, find_e2e_test, split_test_name
-from unit import UNIT_ROOT, install_typescript_dependencies, unit_build_dir
+from unit import UNIT_ROOT, install_typescript_dependencies, load_test_manifest
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -41,7 +41,6 @@ def parse_args(argv=None):
     )
     parser.add_argument("--unit-root", type=Path, default=UNIT_ROOT, help="ARM test project with tests.toml")
     parser.add_argument("-t", "--timeout", type=int, help="override every configured timeout")
-    parser.add_argument("--usb-virtual", action="store_true", help="use the virtual host for e2e/usb-serial")
     parser.add_argument("-n", "--no-build", action="store_true", help="do not build the emulator")
     parser.add_argument(
         "-j", "--jobs", type=int, default=1,
@@ -67,8 +66,7 @@ def load_config(unit_root):
         configs["e2e/"] = E2E_ROOT / "tests.toml"
     tests = {}
     for prefix, path in configs.items():
-        with path.open("rb") as config_file:
-            tests.update({prefix + name: test for name, test in tomllib.load(config_file).items()})
+        tests.update({prefix + name: test for name, test in load_test_manifest(path).items()})
     fullflashes = {}
     if SETTINGS_PATH.exists():
         with SETTINGS_PATH.open("rb") as settings_file:
@@ -80,9 +78,6 @@ def load_config(unit_root):
         raise ValueError("fullflashes must map devices to paths")
 
     for name, test in tests.items():
-        if not isinstance(test, dict):
-            raise ValueError(f"test {name} must be a table")
-
         test_devices = test.get("devices")
         if not isinstance(test_devices, list) or not test_devices or not all(isinstance(device, str) for device in test_devices):
             raise ValueError(f"test {name} has no devices")
@@ -91,17 +86,13 @@ def load_config(unit_root):
         if not isinstance(timeout, int) or timeout <= 0:
             raise ValueError(f"test {name} timeout must be positive")
 
-        emulator_args = test.get("emulator_args", [])
-        if not isinstance(emulator_args, list) or not all(isinstance(arg, str) for arg in emulator_args):
-            raise ValueError(f"test {name} emulator_args must be an array of strings")
-
         if not isinstance(test.get("audio_capture", False), bool):
             raise ValueError(f"test {name} audio_capture must be a boolean")
 
     return {"tests": tests, "fullflashes": fullflashes, "unit_root": unit_root}
 
 
-def select_jobs(config, test_names, device_names, timeout_override=None):
+def select_jobs(config, test_names, device_names, timeout_override=None, wasm=None):
     tests = config["tests"]
     selected_tests = []
     for pattern in test_names:
@@ -130,6 +121,11 @@ def select_jobs(config, test_names, device_names, timeout_override=None):
             skipped.append((name, test.get("reason", "disabled")))
             continue
 
+        if "--bt-vhci" in test.get("emulator_args", []):
+            if wasm or sys.platform != "linux" or not os.access("/dev/vhci", os.R_OK | os.W_OK):
+                skipped.append((name, "requires native Linux QEMU and read/write access to /dev/vhci"))
+                continue
+
         timeout = timeout_override or test.get("timeout", DEFAULT_TIMEOUT)
         for device in devices:
             jobs.append({
@@ -138,7 +134,6 @@ def select_jobs(config, test_names, device_names, timeout_override=None):
                 "device": device,
                 "fullflash": get_fullflash_path(config["fullflashes"].get(device)),
                 "timeout": timeout,
-                "emulator_args": test.get("emulator_args", []),
                 "audio_capture": test.get("audio_capture", False),
             })
 
@@ -155,7 +150,7 @@ def get_fullflash_path(value):
     return path
 
 
-def build_command(job, no_build, no_bsp_build=False, wasm=None, usb_virtual=False):
+def build_command(job, no_build, no_bsp_build=False, wasm=None):
     fullflash = job["fullflash"]
     if fullflash is not None and not fullflash.is_file():
         raise ValueError(f"fullflash not found: {fullflash}")
@@ -173,15 +168,11 @@ def build_command(job, no_build, no_bsp_build=False, wasm=None, usb_virtual=Fals
         command.append("--no-build")
     if no_bsp_build:
         command.append("--no-bsp-build")
-    if usb_virtual and job["test"] == "e2e/usb-serial":
-        command.append("--usb-virtual")
     if job["audio_capture"]:
         command.append("--audio-capture")
     if wasm is not None:
         command.extend(["--wasm", wasm.resolve()])
     command.extend(["--", "--headless"])
-    build_dir = unit_build_dir(job["unit_root"], job["device"])
-    command.extend(arg.replace("{build_dir}", str(build_dir)) for arg in job["emulator_args"])
     return command
 
 
@@ -272,7 +263,7 @@ def run_jobs(args, jobs, skipped):
         title = f"[{index}/{len(jobs)}] {job['test']} ({job['device']})"
         print(color(title, "1;36", colors), flush=True)
         try:
-            command = build_command(job, not build_pending, wasm=args.wasm, usb_virtual=args.usb_virtual)
+            command = build_command(job, not build_pending, wasm=args.wasm)
         except ValueError as error:
             print(f"error: {error}", file=sys.stderr)
             failures.append({"test": job["test"], "device": job["device"], "result": "CONFIG"})
@@ -327,7 +318,7 @@ def build_parallel_jobs(args, jobs):
     for device, units in units_by_device.items():
         if not build_units(args.unit_root, device, units, os.cpu_count()):
             return False
-    return not has_typescript_tests or install_typescript_dependencies()
+    return not (units_by_device or has_typescript_tests) or install_typescript_dependencies()
 
 
 def run_job_buffered(command, processes, lock):
@@ -361,7 +352,7 @@ def run_jobs_parallel(args, jobs, skipped):
     futures = {}
     for job in jobs:
         try:
-            command = build_command(job, True, True, args.wasm, args.usb_virtual)
+            command = build_command(job, True, True, args.wasm)
         except ValueError as error:
             print(f"error: {error}", file=sys.stderr)
             failures.append({"test": job["test"], "device": job["device"], "result": "CONFIG"})
@@ -402,7 +393,7 @@ def main(argv=None):
             raise ValueError("--jobs must be positive")
         args.unit_root = args.unit_root.resolve()
         config = load_config(args.unit_root)
-        jobs, skipped = select_jobs(config, args.tests, args.device, args.timeout)
+        jobs, skipped = select_jobs(config, args.tests, args.device, args.timeout, args.wasm)
     except (OSError, tomllib.TOMLDecodeError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
