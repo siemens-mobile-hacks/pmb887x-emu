@@ -4,98 +4,72 @@
 
 ```sh
 pmb887x-emu --help
-pmb887x-emu -f EL71.bin
-pmb887x-emu -f EL71.bin --siemens-esn=12345678 --siemens-imei=490154203237518
+pmb887x-emu -f fullflash.bin
+pmb887x-emu -f fullflash.bin --dry-run
 ```
 
-The launcher detects the board from Siemens model metadata or the board's `patterns`.
-Use `--device` to override detection or load a custom board file.
-Use `--dry-run` to print the QEMU command without launching QEMU or connecting to `btvirt`.
+Replace `fullflash.bin` and `second.bin` with paths to your flash images.
+Use `--device NAME` or `--device path/to/config.toml` to override automatic detection.
+Use `--dry-run` to print the QEMU command without starting the emulator.
 
 ## OTP and EFA
 
-OTP0, OTP1 and EFA are separate NOR flash regions outside the main array stored in the fullflash image.
+The emulator reads OTP and EFA data from separate files next to the fullflash.
 
-With `--rw`, FLASH0 stores changes in raw sidecars next to the fullflash:
-
-- `EL71.bin.cfi-otp0`
-- `EL71.bin.cfi-otp1`
-- `EL71.bin.cfi-efa`
-
-Files are created on the first successful data change. A missing or empty file uses the initial value from `--flash-otp0`, `--flash-otp1`, `--siemens-esn` or `--siemens-imei`. A non-empty file overrides the initial value and must match the flash geometry. Without `--rw`, files are loaded but not changed.
-
-Use `--flash-N-otp0-file`, `--flash-N-otp1-file` and `--flash-N-efa-file` to override paths for banks 0-3. FLASH0 also accepts the names without `-0`. Passing a file for an unsupported region is an error.
-
-## Real world example
-Let's assume you have a fullflash. Siemens mobile devices are paranoid and the firmware has hardware binding:
-the keys stored in the fullflash must match the ESN and IMEI of the phone.
-
-The emulator handles this for you: by default it recovers the original OTP from the fullflash and caches the ESN,
-so this simply works:
-```
-pmb887x-emu --fullflash EL71.bin
-```
-
-The result and available identity data are saved as TOML next to the fullflash in a `.esn` file.
-The cached ESN is reused while its `HASH` matches the fullflash.
-
-Use `--siemens-recalc` to recalculate the keys for the emulator identity instead.
-Details: [docs/recalc-siemens-fullflash.md](recalc-siemens-fullflash.md).
-The algorithm itself is described in [docs/recalc-algorithm.md](recalc-algorithm.md).
-
-If you know the original ESN and IMEI of your phone, you can run the emulator with them and nothing needs to be recalculated:
-```
-pmb887x-emu --fullflash EL71.bin --siemens-esn=12345678 --siemens-imei=490154203237518
-```
-
-LG phones do not need ESN/IMEI, but they need a provisioned EFA region to work correctly (though not strictly required to boot) - commonly seen as separate 32K `.eep` image (unencrypted, a valid one should begin with `FF` bytes and contain model/version info around 0x72A0) or appended as 32K tail at the end of a `.bin` dump.
-
-If you have a `.bin` flash you need to split it into two files, eg. for KE970:
+| Region | Default file | Override |
+| --- | --- | --- |
+| OTP0 | `fullflash.bin.cfi-otp0` | `--flash-otp0-file` |
+| OTP1 | `fullflash.bin.cfi-otp1` | `--flash-otp1-file` |
+| EFA | `fullflash.bin.cfi-efa` | `--flash-efa-file` |
 
 ```sh
-dd if="KE970P40-07-V10j-XXX-XX JUL 15 2008.bin" of=KE970.bin          bs=1M count=128
-dd if="KE970P40-07-V10j-XXX-XX JUL 15 2008.bin" of=KE970.bin.cfi-efa  bs=1M skip=128
-
-stat -c '%n %s' KE970.bin KE970.bin.cfi-efa
-# KE970.bin 134217728
-# KE970.bin.cfi-efa 32768
+pmb887x-emu -f fullflash.bin --flash-efa-file data.eep
 ```
 
-Then run the emulator like this:
-```
-pmb887x-emu --fullflash KE970.bin --device lg-ke970
-```
+Missing or empty files use the initial region data.
+Use `--flash-otp0` and `--flash-otp1` to set initial OTP values.
+A non-empty file takes precedence and must match the region size.
+With `--rw`, the emulator creates each file on the first change and saves subsequent writes.
 
-The virtual SIM is enabled by default. Use `--sim none` to disable it. Operator-locked firmware may require matching `--sim-operator` or `--sim-imsi`.
+The options above select bank 0.
+Use `--flash-N-otp0-file`, `--flash-N-otp1-file` or `--flash-N-efa-file` for banks 0 through 3.
+
+## SIM card
+
+The virtual SIM is enabled by default.
+Use `--sim none` to disable it.
+Operator-locked firmware may require a matching `--sim-operator` or `--sim-imsi`.
 
 See [SIM card setup](sim-card.md).
 
 ## Memory card
-`--sdcard` puts a memory card into the phone's slot.
-Without it the slot stays empty.
 
-The option takes:
-- a card image, partitioned and formatted like a real card;
-- a directory, presented as a 504 MB FAT16 card whose changes are lost on exit.
+Omit `--sdcard` to leave the slot empty.
+Pass a partitioned image or a directory.
+A directory appears as a writable 504 MiB FAT16 card.
+The emulator can modify or delete files in that directory even without `--rw`.
+Use a copy if you need to preserve the originals.
 
-`--sdcard-type mmc` presents the image or FAT16 directory as an MMC card. For images up to 2 GiB the MMC CSD must be able to encode the exact image size. Larger MMC images use 512-byte sectors.
-
-SD card limitations:
-- An image larger than 2 GiB becomes an SDHC card, which these phones do not support.
-- The image size must be a power of two, or a multiple of 256 KiB up to 1 GiB.
-
-Create a 1 GiB card with one FAT16 partition:
-
+```sh
+pmb887x-emu -f fullflash.bin --sdcard ./files
+pmb887x-emu -f fullflash.bin --sdcard card.img --sdcard-type mmc
 ```
+
+Use a power of two for the SD image size or a multiple of 256 KiB up to 1 GiB.
+SD images larger than 2 GiB use SDHC or SDXC.
+For MMC images up to 2 GiB, the CSD must encode the exact image size.
+Larger MMC images use 512-byte sectors.
+
+### Create a 1 GiB FAT16 image
+
+```sh
 truncate -s 1G card.img
 echo ',,6' | sfdisk card.img
 mkfs.fat -F 16 --offset 2048 card.img
-pmb887x-emu --fullflash EL71.bin --device siemens-el71 --sdcard card.img
+pmb887x-emu -f fullflash.bin --sdcard card.img
 ```
 
 ## Keyboard
-You can press phone keys using the following computer keyboard shortcuts. Only keys available on the selected board are
-active.
 
 | Phone key | Computer key |
 |-----------|--------------|
@@ -122,60 +96,82 @@ active.
 
 ## Startup scenarios
 
-Use `--startup NAME` to select a startup scenario. `ONLINE` is used by default. Supported boards may also provide
-`PTEST` for the service-mode key combination and `OFFLINE` for starting without pressed keys.
-
-Startup keys are pressed when firmware execution begins. The release countdown starts when the keypad becomes ready.
+Use `--startup NAME` to select a startup scenario.
+The default is `ONLINE`.
+Use `OFFLINE` to start without pressed keys or `PTEST` for the service-mode key combination when available.
+Startup keys are pressed when firmware execution begins.
+The release countdown starts when the keypad becomes ready.
 
 ## Accessories
 
-Use `--accessory NAME` to select what is plugged into the system connector at boot.
-The default is `data-cable` on Siemens boards and the KE800, and `none` on the KE970.
-Use `none` to leave the connector empty.
+Use `--accessory NAME` to select an accessory at startup or `none` to leave the connector empty.
 
-| Siemens boards | Accessories |
-|----------------|-------------|
-| E71, EL71, M72, S68, CL61 | `none`, `data-cable`, `usb-cable`, `usb-cable-nc`, `boot-box`, `tty`, `music-cable`, `headset-mono`, `headset-stereo`, `atc-device` |
-| C81, M81, S75, SL75 | `none`, `data-cable`, `usb-cable`, `boot-box`, `desktop-charger`, `tty`, `tty-x55`, `music-set`, `headset-mono`, `headset-stereo`, `atc-device`, `a2i-device` |
-| C65, C72, C75, CX65, CX70, M65, ME75, S65, SL65, CX75, M75 | `none`, `data-cable`, `usb-cable`, `boot-box`, `desktop-charger`, `tty`, `tty-x55`, `music-set`, `headset-mono`, `headset-stereo`, `atc-device`, `a2i-device` |
-
-| LG boards | Accessories |
-|-----------|-------------|
-| KE800 | `none`, `data-cable`, `usb-cable`, `headset-stereo` |
-| KE970 | `none`, `headset-stereo`, `data-cable` |
-
-Other boards have no accessories yet.
+```sh
+pmb887x-emu -f fullflash.bin --accessory none
+pmb887x-emu -f fullflash.bin --accessory data-cable
+```
 
 ## Serial
 
 ```sh
-pmb887x-emu -f EL71.bin --serial /dev/ttyUSB0
-pmb887x-emu -d generic-pmb8876 --serial USART0=stdio --serial USART1=/dev/ttyUSB0 --serial USIF=pty
-pmb887x-emu -f EL71.bin --accessory usb-cable --serial USART0=/dev/tnt0 --serial USB=/dev/tnt2
+pmb887x-emu -f fullflash.bin --serial /dev/ttyUSB0
+pmb887x-emu -f fullflash.bin --serial USART0=stdio --serial USART1=/dev/ttyUSB0 --serial USIF=pty
+pmb887x-emu -f fullflash.bin --accessory usb-cable --serial USART0=/dev/tnt0 --serial USB=/dev/tnt2
 ```
 
 Repeat `--serial PORT=BACKEND` in any order.
+Omitting `PORT=` selects `USART0`, which `--usartd` reserves when enabled.
 
-| Port | Availability |
-| --- | --- |
-| `USART0` | Default when you omit `PORT=`. Reserved by `--usartd`. |
-| `USART1` | Used by Bluetooth on the EL71. |
-| `USIF` | PMB8876 only. |
-| `USB` | Requires a connected USB cable. Mutually exclusive with [USB/IP](#usb). |
-
-For USART0, USART1 and USIF, use a device path such as `/dev/ttyUSB0` or `COM4`, or select `stdio`, `pty` or `null`.
-USB uses the built-in CDC ACM and Siemens DCA-140 drivers and discards input until the modem is ready.
+- For `USART0`, `USART1` and `USIF`, use a device path such as `/dev/ttyUSB0` or `COM4`, or select `stdio`, `pty` or `null`.
+- For `USB`, connect a USB cable and wait for the modem to become ready before sending data.
+  Use either `--serial USB=...` or [USB/IP](#usb).
 
 QEMU assigns positional `-serial` arguments to USART0, USART1 and USIF in that order.
 Use `none` to skip USART0 and connect USART1 directly through QEMU.
 
 ```sh
-pmb887x-emu -d generic-pmb8876 -- -serial none -serial /dev/ttyUSB0
+pmb887x-emu -f fullflash.bin -- -serial none -serial /dev/ttyUSB0
 ```
 
 ## Bluetooth
 
-Enable Bluetooth and visibility on the EL71.
+### Two emulators
+
+```sh
+pmb887x-emu -f fullflash.bin &
+pmb887x-emu -f fullflash.bin
+```
+
+Enable Bluetooth on both phones.
+Make one discoverable and search for nearby devices on the other.
+
+If the requested address is already in use, the built-in controller picks a random address for that instance.
+The fullflash stays unchanged.
+To always use a random address, run
+
+```sh
+pmb887x-emu -f fullflash.bin --bt-random-address
+```
+
+The address stays the same when you toggle Bluetooth.
+Restarting the emulator may change it and require pairing again.
+
+The built-in Bluetooth Classic controllers communicate directly over loopback.
+No BlueZ installation or background service is required.
+
+For two computers on a trusted LAN, pass each computer's own IPv4 address.
+
+```sh
+# Computer A
+pmb887x-emu -f fullflash.bin --bt-lan 192.168.1.10
+
+# Computer B
+pmb887x-emu -f second.bin --bt-lan 192.168.1.11
+```
+
+Discovery uses UDP multicast on `239.255.66.33:42615`.
+Each controller listens on a dynamically assigned TCP port for ACL connections.
+Pairing and encryption events are simulated. The network carries ACL data in plaintext.
 
 ### Dedicated Linux adapter
 
@@ -193,12 +189,11 @@ qemu=build/qemu-install/bin/qemu-system-arm
 chmod 0700 "$qemu"
 sudo setcap cap_net_admin=ep "$qemu"
 ls /sys/class/bluetooth
-./build/pmb887x-emu -f EL71.bin --bt-hci hci1
+./build/pmb887x-emu -f fullflash.bin --bt-hci hci1
 sudo setcap -r "$qemu"
 ```
 
 Direct HCI works without BlueZ or `btproxy`.
-Only the built-in virtual controllers for `--bt-vhci` and standalone `--bt-usb-ip` require the `qemu/third_party/bluez` submodule at build time.
 
 ### Virtual Linux adapter
 
@@ -214,10 +209,11 @@ sudo udevadm settle
 getfacl /dev/vhci
 ```
 
-Create an adapter for the lifetime of one emulator.
+Start one emulator with `--bt-vhci` to let Linux discover all phones on the same virtual network.
+The adapter disappears when the process started with `--bt-vhci` exits.
 
 ```sh
-pmb887x-emu -f EL71.bin --bt-vhci
+pmb887x-emu -f fullflash.bin --bt-vhci
 ```
 
 In another terminal, run `bluetoothctl` and select the new adapter.
@@ -231,17 +227,28 @@ scan bredr
 
 ### Shared adapter
 
-Choose one of the two setups below to keep a Linux adapter running across emulator restarts.
-Each phone gets its own controller on the same virtual network.
-Use flash images with distinct Bluetooth addresses.
+#### Built-in Bluetooth Classic
+
+Run the Linux adapter in a separate process to keep it available across phone restarts.
 
 ```sh
-mkdir -p ~/.config/systemd/user
+build/qemu-install/bin/qemu-system-arm -machine none -nodefaults -display none -object bt-vhci,id=bt-host
+```
+
+Start the phones in another terminal. They share the adapter over loopback.
+
+```sh
+pmb887x-emu -f fullflash.bin &
+pmb887x-emu -f second.bin
 ```
 
 #### BlueZ with btvirt
 
+Use distinct Bluetooth addresses with external controllers.
+
 ```sh
+mkdir -p ~/.config/systemd/user
+
 # Arch Linux (AUR, stable or git)
 yay -S btvirt
 # or: yay -S btvirt-git
@@ -249,10 +256,6 @@ yay -S btvirt
 # Debian 13
 sudo apt install bluez-test-tools
 ```
-
-On Linux, the launcher selects `/tmp/bt-server-bredr` at startup if the socket belongs to the current user.
-An explicit Bluetooth backend takes precedence.
-If the connection fails, the emulator starts without it.
 
 Save `~/.config/systemd/user/btvirt.service`.
 
@@ -274,8 +277,8 @@ WantedBy=default.target
 systemctl --user daemon-reload
 systemctl --user enable --now btvirt.service
 
-pmb887x-emu -f EL71-A.bin &
-pmb887x-emu -f EL71-B.bin
+pmb887x-emu -f fullflash.bin --bt-socket /tmp/bt-server-bredr &
+pmb887x-emu -f second.bin --bt-socket /tmp/bt-server-bredr
 ```
 
 #### RootCanal with btproxy
@@ -284,6 +287,7 @@ RootCanal runs the virtual network on TCP port 6402.
 BlueZ's `btproxy` connects the Linux adapter to it.
 
 ```sh
+mkdir -p ~/.config/systemd/user
 # Arch Linux (x86-64)
 sudo pacman -S bluez-utils uv
 ```
@@ -323,70 +327,24 @@ systemctl --user daemon-reload
 systemctl --user enable --now btproxy.service
 bluetoothctl list
 
-pmb887x-emu -f EL71-A.bin --bt-rootcanal 127.0.0.1:6402 &
-pmb887x-emu -f EL71-B.bin --bt-rootcanal 127.0.0.1:6402
+pmb887x-emu -f fullflash.bin --bt-rootcanal 127.0.0.1:6402 &
+pmb887x-emu -f second.bin --bt-rootcanal 127.0.0.1:6402
 ```
 
-### Dedicated USB adapter with btproxy
-
-Use this setup if a separate service manages the adapter.
-Keep the adapter powered off in the desktop Bluetooth settings.
-`btproxy` takes control when the emulator connects and releases it on disconnect.
-Only one emulator can use the adapter at a time.
-
-#### Manual start
-
-```sh
-# Terminal 1
-sudo modprobe btusb
-sudo btproxy -i hci1 --unix="$XDG_RUNTIME_DIR/bt-hci1"
-
-# Terminal 2
-pmb887x-emu -f EL71.bin --bt-socket "$XDG_RUNTIME_DIR/bt-hci1" -- -global brf6150.external-radio=on
-```
-
-#### Start with systemd
-
-Save `/etc/systemd/system/btproxy@.service`.
-Members of `uucp` can connect to the socket.
-
-```ini
-[Unit]
-Description=Bluetooth proxy for %i
-BindsTo=sys-subsystem-bluetooth-devices-%i.device
-After=sys-subsystem-bluetooth-devices-%i.device bluetooth.service
-
-[Service]
-DynamicUser=yes
-Group=uucp
-AmbientCapabilities=CAP_NET_ADMIN CAP_NET_RAW
-RuntimeDirectory=btproxy-%i
-RuntimeDirectoryMode=0750
-ExecStartPre=/usr/bin/btmgmt -i %i power off
-ExecStart=/usr/bin/btproxy -i %i --unix=%t/btproxy-%i/hci
-
-[Install]
-WantedBy=sys-subsystem-bluetooth-devices-%i.device
-```
-
-```sh
-sudo systemctl daemon-reload
-sudo systemctl enable --now btproxy@hci1.service
-pmb887x-emu -f EL71.bin --bt-socket /run/btproxy-hci1/hci -- -global brf6150.external-radio=on
-```
+For a dedicated USB adapter managed by a separate service, see [btproxy setup](hardware.md#dedicated-usb-adapter-with-btproxy).
 
 ### Other controllers
 
 ```sh
 # H4 server without WRITE_BD_ADDR support
-pmb887x-emu -f EL71.bin --bt-socket 127.0.0.1:6402
+pmb887x-emu -f fullflash.bin --bt-socket 127.0.0.1:6402
 ```
 
 For a virtual USB Bluetooth adapter, [set up USB/IP](#linux-usbip-setup) first.
 
 ```sh
 sudo modprobe btusb
-pmb887x-emu -f EL71.bin --bt-usb-ip 127.0.0.1:3241
+pmb887x-emu -f fullflash.bin --bt-usb-ip 127.0.0.1:3241
 ```
 
 ## USB
@@ -395,7 +353,7 @@ Use [Serial](#serial) for the modem or USB/IP for the whole phone.
 With `--usb-ip` alone, QEMU listens on a free port on `127.0.0.1` and prints the address.
 
 ```sh
-pmb887x-emu -f EL71.bin --accessory usb-cable --usb-ip
+pmb887x-emu -f fullflash.bin --accessory usb-cable --usb-ip
 ```
 
 On Linux, the launcher enables automatic attachment for both `--usb-ip` and `--bt-usb-ip`.
@@ -404,7 +362,7 @@ To attach manually or use another client, specify a fixed port and disable autom
 
 ```sh
 # Terminal 1
-pmb887x-emu -f EL71.bin --accessory usb-cable --usb-ip 127.0.0.1:3240 --no-usb-auto-attach
+pmb887x-emu -f fullflash.bin --accessory usb-cable --usb-ip 127.0.0.1:3240 --no-usb-auto-attach
 
 # Terminal 2
 sudo modprobe vhci_hcd
@@ -456,17 +414,17 @@ Cell options:
 - `--gsm-gsmtap HOST`: copy of the air traffic as GSMTAP to UDP port 4729, for example for Wireshark.
 
 ```sh
-build/pmb887x-emu -f CX75.bin --gsm-arfcn 600 --gsm-gsmtap 127.0.0.1
+pmb887x-emu -f fullflash.bin --gsm-arfcn 600 --gsm-gsmtap 127.0.0.1
 ```
 
 ### Osmocom network
 
-Calls, SMS, MMS and internet; several emulators in one cell.
+Run multiple emulators in one cell with calls, SMS, MMS and internet access.
 
 ```sh
 (cd bts && docker compose up -d)
-build/pmb887x-emu -f EL71.bin --gsm-trxmux 127.0.0.1:5750
-build/pmb887x-emu -f EL71.bin --gsm-trxmux 127.0.0.1:5750 --sim-imsi 001010000001001
+pmb887x-emu -f fullflash.bin --gsm-trxmux 127.0.0.1:5750 &
+pmb887x-emu -f fullflash.bin --gsm-trxmux 127.0.0.1:5750 --sim-imsi 001010000001001
 ```
 
 - Each emulator needs its own `--sim-imsi`.

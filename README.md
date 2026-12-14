@@ -30,15 +30,17 @@ Windows builds are cross-compiled in Docker: `tools/build_windows.sh x86_64` or 
 # Quick start
 
 ```
-pmb887x-emu --fullflash EL71.bin
+pmb887x-emu --fullflash fullflash.bin
 ```
 
-The device is detected from Siemens fullflash metadata.
-LG phones need `--device` and an EFA image: see [LG fullflash](docs/usage.md#real-world-example).
+The launcher detects the device from fullflash metadata or matching firmware patterns.
+If detection fails or finds multiple matches, pass `--device NAME` from [Supported hardware](#supported-hardware).
+For LG images, see [EFA setup](docs/hardware.md#lg-fullflash).
 
 # Documentation
 
 - [Usage](docs/usage.md): command line, OTP and EFA, keyboard, startup scenarios, accessories, GSM network
+- [Hardware notes](docs/hardware.md)
 - [Serial ports](docs/usage.md#serial)
 - [Bluetooth examples](docs/usage.md#bluetooth)
 - [SIM cards](docs/sim-card.md)
