@@ -26,6 +26,7 @@ LOCK_PATH = ROOT / "build" / "unit-tests.lock"
 LOCK_HELD_ENV = "PMB887X_UNIT_LOCK_HELD"
 AUDIO_EXPECT_PREFIX = b"# AUDIO-EXPECT: "
 AUDIO_CAPTURE_RATE_HZ = 48000
+AUDIO_DRAIN_S = 0.15
 FIRMWARE_START_S = 5
 USB_SERIAL_SETTLE_S = 3
 BSP_ROOT = ROOT / "bsp"
@@ -637,7 +638,7 @@ def main():
     audio_path = None
     if args.audio_capture:
         audio_path = Path(tempfile.mkdtemp(prefix="unit-audio-")) / "audio.wav"
-        qemu.extend(["-audio", f"driver=wav,path={audio_path},out.frequency={AUDIO_CAPTURE_RATE_HZ}"])
+        qemu.extend(["-audio", f"driver=wav,path={audio_path},out.frequency={AUDIO_CAPTURE_RATE_HZ},preserve-burst-gaps=on"])
 
     try:
         with ExitStack() as stack:
@@ -646,6 +647,8 @@ def main():
                 status = run.run_e2e(e2e_test)
             else:
                 status = run.run_unit(args.unit_root, build_dir / (test_name + ".bin"))
+                if audio_path and status == 0:
+                    time.sleep(AUDIO_DRAIN_S)
     except TimeoutError as error:
         print(f"test runner: {error}", file=sys.stderr)
         status = 124
