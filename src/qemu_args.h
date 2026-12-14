@@ -23,6 +23,8 @@ struct BluetoothOptions {
 	std::optional<std::string> rootcanal = std::nullopt;
 	std::optional<std::string> usbIp = std::nullopt;
 	bool usbAutoAttach = false;
+	std::optional<std::string> lan = std::nullopt;
+	bool randomAddress = false;
 };
 
-std::vector<std::string> getQemuBluetoothArguments(const BluetoothOptions &bt, int *btvirtFd = nullptr);
+std::vector<std::string> getQemuBluetoothArguments(const BluetoothOptions &bt);

@@ -266,9 +266,17 @@ int main(int argc, char *argv[]) {
 		.nargs(1);
 
 	program.add_argument("--bt-vhci")
-		.help("Create a virtual Linux Bluetooth adapter with btvirt")
+		.help("Create a virtual Linux Bluetooth adapter")
 		.store_into(bt.vhci);
 #endif
+
+	program.add_argument("--bt-random-address")
+		.help("Use a random Bluetooth address for this run with the built-in controller")
+		.store_into(bt.randomAddress);
+
+	program.add_argument("--bt-lan")
+		.help("Use the specified local IPv4 address for Bluetooth Classic discovery on a LAN")
+		.nargs(1);
 
 	program.add_argument("--bt-usb-ip")
 		.help("Export a Bluetooth adapter on the same virtual network over USB/IP on HOST:PORT")
@@ -367,7 +375,7 @@ int main(int argc, char *argv[]) {
 
 	bool dryRun = false;
 	program.add_argument("--dry-run")
-		.help("Print the QEMU command without starting QEMU or connecting to btvirt")
+		.help("Print the QEMU command without starting QEMU")
 		.store_into(dryRun);
 
 	program.add_argument("--qemu-debug")
@@ -671,7 +679,6 @@ int main(int argc, char *argv[]) {
 		qemuArgs.emplace_back("-S");
 	}
 
-	int btvirtFd = -1;
 	try {
 		std::optional<std::string> usbIp;
 		if (program.is_used("--usb-ip"))
@@ -690,11 +697,12 @@ int main(int argc, char *argv[]) {
 #ifdef __linux__
 		bt.hci = program.present("--bt-hci");
 #endif
+		bt.lan = program.present("--bt-lan");
 		bt.socket = program.present("--bt-socket");
 		bt.rootcanal = program.present("--bt-rootcanal");
 		bt.usbIp = program.present("--bt-usb-ip");
 		bt.usbAutoAttach = usbAutoAttach;
-		auto bluetooth = getQemuBluetoothArguments(bt, dryRun ? nullptr : &btvirtFd);
+		auto bluetooth = getQemuBluetoothArguments(bt);
 		qemuArgs.insert(qemuArgs.end(), bluetooth.begin(), bluetooth.end());
 	} catch (const std::exception &error) {
 		spdlog::error("{}", error.what());
@@ -732,7 +740,7 @@ int main(int argc, char *argv[]) {
 		return 0;
 
 	try {
-		return executeProcess(qemuArgs, btvirtFd);
+		return executeProcess(qemuArgs);
 	} catch (const std::exception &error) {
 		spdlog::error("{}", error.what());
 		return 1;

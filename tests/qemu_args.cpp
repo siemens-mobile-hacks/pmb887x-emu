@@ -91,7 +91,14 @@ TEST_CASE("QEMU serial arguments reject conflicting USB backends") {
 
 TEST_CASE("QEMU Bluetooth arguments connect an H4 controller") {
 	using Args = std::vector<std::string>;
-	CHECK(getQemuBluetoothArguments({}).empty());
+	CHECK(getQemuBluetoothArguments({}) == Args{
+		"-chardev", "hci-virtual,id=bt-hci", "-global", "brf6150.hci=bt-hci"
+	});
+	CHECK(getQemuBluetoothArguments({ .vhci = true, .lan = "192.168.1.2" }) == Args{
+		"-chardev", "hci-virtual,host=192.168.1.2,id=bt-hci", "-global", "brf6150.hci=bt-hci",
+		"-object", "bt-vhci,id=bt-host,host=192.168.1.2"
+	});
+	CHECK_THROWS_AS(getQemuBluetoothArguments({ .socket = "/tmp/bt", .lan = "192.168.1.2" }), std::invalid_argument);
 	CHECK(getQemuBluetoothArguments({ .socket = "/tmp/bt,0" }) == Args{
 		"-chardev", "socket,path=/tmp/bt,,0,id=bt-hci", "-global", "brf6150.hci=bt-hci"
 	});
@@ -102,6 +109,23 @@ TEST_CASE("QEMU Bluetooth arguments connect an H4 controller") {
 		"-object", "usb-slave-usbip,id=bt-ip,listen=127.0.0.1:3241,auto-attach=on",
 		"-object", "usb-slave-bluetooth,id=bt-usb,host=bt-ip,chardev=bt-usb-hci"
 	});
+}
+
+TEST_CASE("QEMU Bluetooth random addressing only applies to the built-in phone controller") {
+	using Args = std::vector<std::string>;
+	CHECK(getQemuBluetoothArguments({ .vhci = true, .randomAddress = true }) == Args{
+		"-chardev", "hci-virtual,random-address=on,id=bt-hci", "-global", "brf6150.hci=bt-hci",
+		"-object", "bt-vhci,id=bt-host"
+	});
+	CHECK(getQemuBluetoothArguments({ .usbIp = "127.0.0.1:3241", .randomAddress = true }) == Args{
+		"-chardev", "hci-virtual,random-address=on,id=bt-hci", "-global", "brf6150.hci=bt-hci",
+		"-chardev", "hci-virtual,id=bt-usb-hci",
+		"-object", "usb-slave-usbip,id=bt-ip,listen=127.0.0.1:3241",
+		"-object", "usb-slave-bluetooth,id=bt-usb,host=bt-ip,chardev=bt-usb-hci"
+	});
+	CHECK_THROWS_AS(getQemuBluetoothArguments({ .hci = "hci1", .randomAddress = true }), std::invalid_argument);
+	CHECK_THROWS_AS(getQemuBluetoothArguments({ .socket = "/tmp/bt", .randomAddress = true }), std::invalid_argument);
+	CHECK_THROWS_AS(getQemuBluetoothArguments({ .rootcanal = "localhost:6402", .randomAddress = true }), std::invalid_argument);
 }
 
 TEST_CASE("QEMU Bluetooth arguments dedicate one Linux controller to the radio") {

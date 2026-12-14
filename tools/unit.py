@@ -246,12 +246,6 @@ class EmulatorMonitor:
             if "return" in reply:
                 return reply["return"]
 
-    def bluetooth_address(self):
-        for port in self.execute("query-chardev"):
-            if port["label"] == "bt-hci" and port["filename"].startswith("vhci:"):
-                return port["filename"].removeprefix("vhci:")
-        raise RuntimeError("QEMU did not provide the virtual Bluetooth adapter address")
-
     def set_cable(self, connected):
         self.execute("qom-set", path="/machine/peripheral/IO_CONNECTOR", property="accessory",
                      value="usb-cable" if connected else "none")
@@ -395,12 +389,13 @@ def parse_transports(defaults, options):
     parser.add_argument("--bt-vhci", action="store_true")
     ports, launcher = parser.parse_known_args(launcher)
     flags = {arg.partition("=")[0] for arg in launcher}
-    if ports.bt_vhci and flags.intersection({"--bt-hci", "--bt-rootcanal", "--bt-socket", "--bt-usb-ip"}):
-        if not os.environ.get("BT_HOST_ADDRESS") and not os.environ.get("BT_HOST_TRANSPORT"):
-            raise ValueError("External Bluetooth controller requires BT_HOST_ADDRESS or BT_HOST_TRANSPORT")
-        ports.bt_vhci = False
     if ports.bt_vhci:
-        launcher.append("--bt-vhci")
+        if os.environ.get("BT_HOST_ADDRESS") or os.environ.get("BT_HOST_TRANSPORT"):
+            ports.bt_vhci = False
+        elif flags.intersection({"--bt-hci", "--bt-rootcanal", "--bt-socket", "--bt-usb-ip"}):
+            raise ValueError("External Bluetooth controller requires BT_HOST_ADDRESS or BT_HOST_TRANSPORT")
+        else:
+            launcher.append("--bt-vhci")
 
     ports.usb_serial = "USB={pty}" in ports.serial
     if ports.usb_serial:
@@ -462,9 +457,8 @@ class TestRun:
             if ports.auto_cable:
                 command.extend(["--accessory", "none"])
 
-        vhci = ports.bt_vhci and not self.env.get("BT_HOST_ADDRESS") and not self.env.get("BT_HOST_TRANSPORT")
         monitor_path = None
-        if ports.direct_usb or self.usb_serial or vhci:
+        if ports.direct_usb or self.usb_serial or ports.bt_vhci:
             runtime = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="unit-")))
             if self.usb_serial and ports.usb_ip and not script:
                 self.env["PMB887X_USB_TTY_LINK"] = str(runtime / "serial")
@@ -484,8 +478,8 @@ class TestRun:
         if monitor_path:
             self.monitor = EmulatorMonitor(monitor_path, self.emulator, self.deadline)
             stack.callback(self.monitor.stream.close)
-            if vhci:
-                self.env["PMB887X_BT_VHCI"] = self.monitor.bluetooth_address()
+            if ports.bt_vhci:
+                self.env["PMB887X_BT_VHCI"] = self.monitor.execute("qom-get", path="/objects/bt-host", property="address")
             if ports.usb_ip:
                 self.usb_ip = self.monitor.execute("qom-get", path="/objects/usb-host", property="listen")
                 if ports.direct_usb:

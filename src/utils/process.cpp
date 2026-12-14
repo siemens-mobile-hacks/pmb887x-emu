@@ -67,7 +67,7 @@ void setEnvironmentVariable(const std::string &name, const std::string &value) {
 #endif
 }
 
-int executeProcess(const std::vector<std::string> &argv, [[maybe_unused]] int inheritedFd) {
+int executeProcess(const std::vector<std::string> &argv) {
 	std::vector<char *> args;
 	args.reserve(argv.size() + 1);
 	for (const auto &arg : argv)
@@ -82,8 +82,6 @@ int executeProcess(const std::vector<std::string> &argv, [[maybe_unused]] int in
 #else
 	pid_t pid;
 	int result = posix_spawnp(&pid, args[0], nullptr, nullptr, args.data(), environ);
-	if (inheritedFd >= 0)
-		close(inheritedFd);
 	if (result != 0)
 		throw std::runtime_error("posix_spawn failed");
 
