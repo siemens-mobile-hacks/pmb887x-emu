@@ -166,8 +166,150 @@ def check_tone(recording, segment, expected):
     return failures, summary
 
 
+def click_harmonics(samples, hz, rate):
+    window = np.hanning(len(samples))
+    phase = np.arange(len(samples)) * (2j * np.pi * hz / rate)
+    return abs(np.exp(np.outer([1, 2, 3], phase)) @ (window * samples)) / window.sum()
+
+
+def click_cycle_count(slot, hz, rate):
+    # The first spectral nulls around the fundamental are spaced 2*f/N apart for N periods.
+    bins_per_hz = 4
+    spectrum = abs(np.fft.rfft(slot, n=rate * bins_per_hz))
+    center = hz * bins_per_hz
+    inner = round(center / 40)
+    outer = round(center / 24)
+    left = center - outer + np.argmin(spectrum[center - outer:center - inner])
+    right = center + inner + np.argmin(spectrum[center + inner:center + outer])
+    return 2 * center / (right - left)
+
+
+def check_dialog_clicks(recording, lines):
+    rate = recording.rate_hz
+    samples = recording.samples
+    if rate != 48000 or not lines[-1].startswith("END "):
+        return False, ["expected 48 kHz audio and the end of the click test"]
+    stride = rate // 1000
+    levels = samples[:len(samples) // stride * stride].reshape(-1, stride).std(axis=1)
+    end_ms = int(lines[-1].split("=")[1]) // 1000
+    if len(levels) < end_ms or end_ms < 1:
+        return False, ["truncated click recording"]
+
+    pattern = np.zeros(end_ms)
+    clicks = []
+    for line in lines[:-1]:
+        fields = dict(field.split("=") for field in line.split()[1:])
+        delay = int(fields["us"]) / 1000
+        gain = int(fields["gain"])
+        tone = int(fields["tone"])
+        action = fields["action"]
+        hz = (1460, 2881, 4377, 5762)[gain >> 6]
+        duration = 1000 * (tone & 31) / hz
+        if action == "stop":
+            duration = 6.3
+        elif action == "frequency":
+            duration = 13.9
+        elif action == "play" and (gain & 63) == 0x39:
+            duration = 0
+        pattern[round(delay):round(delay + duration)] = 1
+        clicks.append((delay, hz, gain & 63, tone >> 5, duration, action))
+
+    if any(delay < 0 or delay + 28 > end_ms for delay, *_ in clicks):
+        return False, ["click outside the capture interval"]
+    start = int(np.correlate(levels, pattern).argmax())
+    quiet = np.ones(len(levels), dtype=bool)
+    messages = []
+    failures = []
+    matrix = {}
+    attenuation = 10 ** (-9 / 20)
+    for i, (delay, hz, gain, duty, duration, action) in enumerate(clicks):
+        label = f"click {i} ({action}, {hz} Hz, duty {duty + 1}/8)"
+        pos = start + delay
+        if not duration:
+            continue
+        quiet[max(0, int(pos) - 2):math.ceil(pos + duration + (5 if i == 0 else 2))] = False
+        offset = round(pos * stride)
+        slot = samples[max(0, offset - 3 * stride):offset + 28 * stride]
+        rms = slot[:len(slot) // 12 * 12].reshape(-1, 12).std(axis=1)
+        active = np.flatnonzero(rms > rms.max() * 0.25)
+        if not len(active):
+            return False, [f"missing {label}"]
+        length = (active[-1] - active[0] + 1) / 4
+        if abs(length - duration) > 1.15:
+            return False, [f"{label} lasted {length:.2f} ms, expected {duration:.2f} ms"]
+        body = slot[active[0] * 12:(active[-1] + 1) * 12]
+        messages.append(f"{label} at {pos:.1f} ms for {length:.2f} ms")
+        if action in ("frequency", "duty", "mute"):
+            if (hz, 0) not in matrix:
+                return False, [f"{label} missing initial reference"]
+            first = click_harmonics(body[:5 * stride], hz, rate)
+            if not np.allclose(first, matrix[hz, 0], rtol=0.25):
+                failures.append(f"{label} wrong initial tone")
+            if action == "mute":
+                if body[8 * stride:11 * stride].std() > body[:5 * stride].std() * 0.1:
+                    failures.append(f"{label} no gap during mute")
+                body = body[14 * stride:]
+            else:
+                body = body[8 * stride:]
+            if action == "frequency":
+                hz = 2881
+            if action == "duty":
+                duty = 3
+
+        frequency, db = spectrum_peak(body, rate, hz * 0.95, hz * 1.05)
+        if not math.isfinite(frequency) or abs(frequency - hz) > hz * 0.015 or db < -25:
+            failures.append(f"{label} expected {hz} Hz, measured {frequency:.1f} Hz at {db:.1f} dB")
+        harmonics = click_harmonics(body, hz, rate)
+        if action == "play" and gain == 0x1C and duration > 4:
+            cycles = click_cycle_count(slot, hz, rate)
+            if abs(cycles - 31) > 0.75:
+                failures.append(f"{label} measured {cycles:.2f} cycles instead of 31")
+            matrix[hz, duty] = harmonics
+            continue
+        if (hz, duty) not in matrix:
+            return False, [f"{label} missing reference"]
+        expected = matrix[hz, duty]
+        if action == "play" and gain == 0x22:
+            gain_db = 20 * np.log10(max(harmonics[0], 1e-9) / max(expected[0], 1e-9))
+            messages.append(f"gain 0x1C to 0x22 changes fundamental by {gain_db:.1f} dB")
+            if abs(gain_db + 9) > 1.5:
+                failures.append("click gain")
+        if gain == 0x22 or action == "player":
+            expected = expected * attenuation
+        if not np.allclose(harmonics, expected, rtol=0.25, atol=expected.max() * 0.08):
+            failures.append(f"{label} incorrect gain or waveform, measured {harmonics.round(1)}, expected {expected.round(1)}")
+
+    if len(matrix) != 16:
+        return False, ["incomplete frequency and duty matrix"]
+    phase = np.arange(1, 4) * np.pi / 8
+    for hz, duty in matrix:
+        if not duty:
+            continue
+        reference = matrix[hz, 0]
+        # Compare each harmonic at the same frequency to cancel speaker and microphone response.
+        expected = abs(np.sin((duty + 1) * phase) / np.sin(phase))
+        audible = reference > reference.max() * 0.08
+        ratios = matrix[hz, duty][audible] / reference[audible]
+        messages.append(f"{hz} Hz duty {duty + 1}/8 harmonic ratios {ratios.round(2)}")
+        if not np.allclose(ratios, expected[audible], rtol=0.12, atol=0.06):
+            failures.append(f"{hz} Hz duty {duty + 1}/8 incorrect pulse width")
+
+    # A gain write can produce a sub-millisecond transient even at zero duration.
+    quarters = samples[:len(levels) * stride].reshape(-1, 12).std(axis=1)
+    noise = quiet.repeat(4) & (quarters > matrix[2881, 0].max() * 0.2)
+    bursts = np.flatnonzero(np.convolve(noise, np.ones(8), "valid") >= 6)
+    if len(bursts):
+        failures.append(f"unexpected audio at {bursts[0] / 4:.2f} ms")
+    return not failures, messages + failures
+
+
 def check_recording(path, expectation_lines):
     recording = read_wav(path)
+    if expectation_lines and expectation_lines[0].startswith("CLICK "):
+        try:
+            return check_dialog_clicks(recording, expectation_lines)
+        except (ValueError, KeyError, IndexError) as error:
+            return False, [f"invalid click recording or expectation: {error}"]
     expected = parse_expectations(expectation_lines)
     # Firmware output stages settle between tones; anything much shorter than a tone is not one of them.
     segments = find_tone_segments(recording, min(tone.duration_ms for tone in expected) // 2)
