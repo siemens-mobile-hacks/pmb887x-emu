@@ -10,7 +10,7 @@ import sys
 import numpy as np
 
 
-EXPECT_PREFIX = "# AUDIO-EXPECT: "
+COMMAND_PREFIX = "# HOST-CMD: AUDIO_"
 WINDOW_MS = 20
 SILENCE_DB = -40
 EDGE_TRIM_MS = 100
@@ -34,6 +34,7 @@ class Tone:
     frequency_hz: int
     source_rate_hz: int
     duration_ms: int
+    gain_db: tuple[float, float] | None = None
 
 
 @dataclass
@@ -67,16 +68,19 @@ def read_wav(path):
     raise ValueError(f"{path}: no data chunk")
 
 
-def parse_expectations(lines):
+def parse_tones(commands):
     tones = []
-    for line in lines:
-        words = line.split()
-        if not words:
-            continue
-        fields = dict(word.split("=", 1) for word in words[1:])
-        if words[0] != "TONE":
-            raise ValueError(f"unknown audio expectation: {line}")
-        tones.append(Tone(int(fields["hz"]), int(fields["rate"]), int(fields["ms"])))
+    for command in commands:
+        name, *words = command.split()
+        fields = dict(word.split("=", 1) for word in words)
+        if name == "TONE":
+            tones.append(Tone(int(fields["hz"]), int(fields["rate"]), int(fields["ms"])))
+        elif name == "GAIN" and tones:
+            tones[-1].gain_db = float(fields["min_db"]), float(fields["max_db"])
+        else:
+            raise ValueError(f"unexpected audio command: {command}")
+    if not tones:
+        raise ValueError("no tones expected")
     return tones
 
 
@@ -93,9 +97,11 @@ def spectrum_peak(samples, rate_hz, low_hz, high_hz):
     return (peak + offset) * bin_hz, level_db
 
 
-def find_tone_segments(recording, min_tone_ms):
+def find_active_segments(recording):
     window = recording.rate_hz * WINDOW_MS // 1000
     count = len(recording.samples) // window
+    if not count:
+        return []
     windows = recording.samples[:count * window].reshape(count, window)
     rms = np.sqrt(((windows - windows.mean(axis=1, keepdims=True)) ** 2).mean(axis=1))
     active = rms > rms.max() * 10 ** (SILENCE_DB / 20)
@@ -107,8 +113,7 @@ def find_tone_segments(recording, min_tone_ms):
         else:
             segments.append(Segment(index * window, (index + 1) * window))
 
-    min_length = recording.rate_hz * min_tone_ms // 1000
-    return [segment for segment in segments if segment.end - segment.start >= min_length]
+    return segments
 
 
 def repetition_frames(rate_hz, tone):
@@ -122,7 +127,9 @@ def repetition_frames(rate_hz, tone):
 def period_difference(samples, period):
     current = samples[period:]
     previous = samples[:-period]
-    return np.sum((current - previous) ** 2) / np.sum(current ** 2)
+    # The DSP may fade a tone in: match the levels, so that only a change of the waveform counts.
+    level = np.dot(current, previous) / max(np.dot(previous, previous), 1e-12)
+    return np.sum((current - level * previous) ** 2) / np.sum(current ** 2)
 
 
 def fundamental_duration_ms(recording, segment, frequency_hz):
@@ -139,12 +146,16 @@ def check_tone(recording, segment, expected):
     rate_hz = recording.rate_hz
     trim = rate_hz * EDGE_TRIM_MS // 1000
     body = recording.samples[segment.start + trim:segment.end - trim]
+    period = repetition_frames(rate_hz, expected)
+    window = rate_hz * PERIODICITY_WINDOW_MS // 1000 + period
+    if len(body) < window:
+        duration_ms = (segment.end - segment.start) * 1000 // rate_hz
+        return [f"duration {duration_ms} ms"], f"tone {expected.frequency_hz} Hz too short for periodicity check"
+
     frequency_hz, level_db = spectrum_peak(body, rate_hz,
         expected.frequency_hz * (1 - FREQUENCY_SEARCH), expected.frequency_hz * (1 + FREQUENCY_SEARCH))
     duration_ms = fundamental_duration_ms(recording, segment, expected.frequency_hz)
 
-    period = repetition_frames(rate_hz, expected)
-    window = rate_hz * PERIODICITY_WINDOW_MS // 1000 + period
     worst_difference = max(
         period_difference(body[start:start + window], period)
         for start in range(0, len(body) - window + 1, window - period)
@@ -166,7 +177,7 @@ def check_tone(recording, segment, expected):
     return failures, summary
 
 
-def click_harmonics(samples, hz, rate):
+def tone_harmonics(samples, hz, rate):
     window = np.hanning(len(samples))
     phase = np.arange(len(samples)) * (2j * np.pi * hz / rate)
     return abs(np.exp(np.outer([1, 2, 3], phase)) @ (window * samples)) / window.sum()
@@ -242,7 +253,7 @@ def check_dialog_clicks(recording, lines):
         if action in ("frequency", "duty", "mute"):
             if (hz, 0) not in matrix:
                 return False, [f"{label} missing initial reference"]
-            first = click_harmonics(body[:5 * stride], hz, rate)
+            first = tone_harmonics(body[:5 * stride], hz, rate)
             if not np.allclose(first, matrix[hz, 0], rtol=0.25):
                 failures.append(f"{label} wrong initial tone")
             if action == "mute":
@@ -259,7 +270,7 @@ def check_dialog_clicks(recording, lines):
         frequency, db = spectrum_peak(body, rate, hz * 0.95, hz * 1.05)
         if not math.isfinite(frequency) or abs(frequency - hz) > hz * 0.015 or db < -25:
             failures.append(f"{label} expected {hz} Hz, measured {frequency:.1f} Hz at {db:.1f} dB")
-        harmonics = click_harmonics(body, hz, rate)
+        harmonics = tone_harmonics(body, hz, rate)
         if action == "play" and gain == 0x1C and duration > 4:
             cycles = click_cycle_count(slot, hz, rate)
             if abs(cycles - 31) > 0.75:
@@ -303,42 +314,66 @@ def check_dialog_clicks(recording, lines):
     return not failures, messages + failures
 
 
-def check_recording(path, expectation_lines):
-    recording = read_wav(path)
-    if expectation_lines and expectation_lines[0].startswith("CLICK "):
-        try:
-            return check_dialog_clicks(recording, expectation_lines)
-        except (ValueError, KeyError, IndexError) as error:
-            return False, [f"invalid click recording or expectation: {error}"]
-    expected = parse_expectations(expectation_lines)
-    # Firmware output stages settle between tones; anything much shorter than a tone is not one of them.
-    segments = find_tone_segments(recording, min(tone.duration_ms for tone in expected) // 2)
+def tone_level(recording, segment, frequency_hz):
+    center = (segment.start + segment.end) // 2
+    radius = min(recording.rate_hz // 10, (segment.end - segment.start) // 2)
+    body = recording.samples[center - radius:center + radius]
+    return tone_harmonics(body, frequency_hz, recording.rate_hz)[0]
+
+
+def check_recording(path, commands):
+    try:
+        recording = read_wav(path)
+        if commands and commands[0].startswith("CLICK "):
+            return check_dialog_clicks(recording, commands)
+        return check_tones(recording, parse_tones(commands))
+    except (ValueError, KeyError, IndexError) as error:
+        return False, [f"invalid audio recording or command: {error}"]
+
+
+def measure_gain_db(recording, segments, tones, index):
+    hz = tones[index].frequency_hz
+    reference = next((i for i in range(index - 1, -1, -1) if tones[i].frequency_hz == hz), None)
+    if reference is None:
+        raise ValueError(f"GAIN without an earlier {hz} Hz tone")
+    levels = [tone_level(recording, segments[i], hz) for i in (reference, index)]
+    return 20 * math.log10(levels[1] / levels[0]) if min(levels) > 0 else math.nan
+
+
+def check_tones(recording, tones):
+    segments = find_active_segments(recording)
+    if len(segments) != len(tones):
+        found = ", ".join(f"{(s.end - s.start) * 1000 // recording.rate_hz} ms at "
+            f"{s.start * 1000 // recording.rate_hz} ms" for s in segments)
+        return False, [f"expected {len(tones)} tones, recorded {len(segments)} sounds: {found or 'silence'}"]
+
     messages = []
     passed = True
-
-    if len(segments) != len(expected):
-        found = ", ".join(f"{(s.end - s.start) * 1000 // recording.rate_hz} ms" for s in segments)
-        return False, [f"expected {len(expected)} tones, recorded {len(segments)} sounds: {found or 'silence'}"]
-
-    for segment, tone in zip(segments, expected):
+    for index, (segment, tone) in enumerate(zip(segments, tones)):
         failures, summary = check_tone(recording, segment, tone)
+        if tone.gain_db is not None:
+            gain_db = measure_gain_db(recording, segments, tones, index)
+            min_db, max_db = tone.gain_db
+            summary += f", gain {gain_db:.2f} dB"
+            if not min_db <= gain_db <= max_db:
+                failures.append(f"gain, expected {min_db:g} to {max_db:g} dB")
         messages.append(summary if not failures else f"{summary} (bad {', '.join(failures)})")
         passed = passed and not failures
     return passed, messages
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Check a WAV recording against AUDIO-EXPECT lines.")
+    parser = argparse.ArgumentParser(description="Check a WAV recording against the AUDIO host commands.")
     parser.add_argument("wav", type=Path)
-    parser.add_argument("log", type=Path, help="test output containing AUDIO-EXPECT lines")
+    parser.add_argument("log", type=Path, help="test output containing the AUDIO host commands")
     args = parser.parse_args()
 
-    lines = [
-        line[len(EXPECT_PREFIX):]
+    commands = [
+        line[len(COMMAND_PREFIX):]
         for line in args.log.read_text(errors="replace").splitlines()
-        if line.startswith(EXPECT_PREFIX)
+        if line.startswith(COMMAND_PREFIX)
     ]
-    passed, messages = check_recording(args.wav, lines)
+    passed, messages = check_recording(args.wav, commands)
     for message in messages:
         print(f"# audio: {message}")
     return 0 if passed else 1

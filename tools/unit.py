@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 UNIT_ROOT = ROOT / "bsp" / "unit"
 LOCK_PATH = ROOT / "build" / "unit-tests.lock"
 LOCK_HELD_ENV = "PMB887X_UNIT_LOCK_HELD"
-AUDIO_EXPECT_PREFIX = b"# AUDIO-EXPECT: "
+AUDIO_COMMAND_PREFIX = b"# HOST-CMD: AUDIO_"
 AUDIO_CAPTURE_RATE_HZ = 48000
 AUDIO_DRAIN_S = 0.15
 FIRMWARE_START_S = 5
@@ -272,8 +272,8 @@ def forward_test_output(source, result):
                 result["failed"] = True
             if line.startswith(b"# result: "):
                 result["passed"] = b"PASS" in line and b"(0 failed)" in line
-            if line.startswith(AUDIO_EXPECT_PREFIX):
-                result["audio_expect"].append(line[len(AUDIO_EXPECT_PREFIX):].decode().strip())
+            if line.startswith(AUDIO_COMMAND_PREFIX):
+                result["audio_commands"].append(line[len(AUDIO_COMMAND_PREFIX):].decode().strip())
 
 
 def forward_e2e_output(source):
@@ -306,21 +306,21 @@ def wait_for_test(test, emulator, timeout, deadline, connected=None):
         time.sleep(min(0.1, remaining))
 
 
-def check_audio(audio_path, expectations):
+def check_audio(audio_path, commands):
     import audio_check
 
-    if not expectations:
-        print("not ok - audio capture requested, but the test printed no AUDIO-EXPECT lines")
+    if not commands:
+        print("not ok - audio capture requested, but the test printed no AUDIO host commands")
         return False
     if not audio_path.is_file():
         print(f"not ok - QEMU wrote no audio to {audio_path}")
         return False
 
-    passed, messages = audio_check.check_recording(audio_path, expectations)
+    passed, messages = audio_check.check_recording(audio_path, commands)
     for message in messages:
         print(f"# audio: {message}")
     if not passed:
-        print(f"not ok - recorded audio matches AUDIO-EXPECT, kept {audio_path}")
+        print(f"not ok - recorded audio matches the AUDIO host commands, kept {audio_path}")
     return passed
 
 
@@ -443,7 +443,7 @@ class TestRun:
         self.usb_pair = None
         self.serial_fds = {}
         self.monitor = None
-        self.result = {"failed": False, "passed": False, "audio_expect": []}
+        self.result = {"failed": False, "passed": False, "audio_commands": []}
 
         command = [ROOT / "build" / "pmb887x-emu", "--device", args.device, "--serial", self.uart.qemu_path]
         if args.fullflash:
@@ -585,7 +585,7 @@ def main():
     parser.add_argument("--unit-root", type=Path, default=UNIT_ROOT, help="directory with the ARM test CMake project")
     parser.add_argument("--no-bsp-build", action="store_true", help="do not build the BSP unit test")
     parser.add_argument(
-        "--audio-capture", action="store_true", help="record QEMU audio and check it against AUDIO-EXPECT lines"
+        "--audio-capture", action="store_true", help="record QEMU audio and check it against the AUDIO host commands"
     )
     parser.add_argument(
         "--wasm", type=Path, metavar="QEMU_JS",
@@ -658,7 +658,7 @@ def main():
     if e2e_test:
         print_e2e_result(args.unit, status == 0)
     if audio_path:
-        if status == 0 and not check_audio(audio_path, run.result["audio_expect"]):
+        if status == 0 and not check_audio(audio_path, run.result["audio_commands"]):
             return 1
         shutil.rmtree(audio_path.parent)
     return status
