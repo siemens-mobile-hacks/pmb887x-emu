@@ -25,6 +25,7 @@ UNIT_ROOT = ROOT / "bsp" / "unit"
 LOCK_PATH = ROOT / "build" / "unit-tests.lock"
 LOCK_HELD_ENV = "PMB887X_UNIT_LOCK_HELD"
 AUDIO_COMMAND_PREFIX = b"# HOST-CMD: AUDIO_"
+CHARGER_COMMAND_PREFIX = b"# HOST-CMD: DTR "
 AUDIO_CAPTURE_RATE_HZ = 48000
 AUDIO_DRAIN_S = 0.15
 FIRMWARE_START_S = 5
@@ -255,14 +256,17 @@ class EmulatorMonitor:
         if not self.execute("qom-get", path="/machine/peripheral/USB_PORT", property="port.device"):
             self.set_cable(True)
 
+    def set_charger(self, connected):
+        self.execute("qom-set", path="/machine/peripheral/PMIC", property="charger", value=connected)
+
     def serial_ready(self):
         return any(port["label"] == "usb-serial" and port["frontend-open"]
                    for port in self.execute("query-chardev"))
 
 
-def forward_test_output(source, result):
+def forward_test_output(source, result, monitor=None):
     pending = b""
-    while data := source.read(4096):
+    while data := source.read1(4096):
         sys.stdout.buffer.write(data)
         sys.stdout.buffer.flush()
         lines = (pending + data).split(b"\n")
@@ -274,6 +278,8 @@ def forward_test_output(source, result):
                 result["passed"] = b"PASS" in line and b"(0 failed)" in line
             if line.startswith(AUDIO_COMMAND_PREFIX):
                 result["audio_commands"].append(line[len(AUDIO_COMMAND_PREFIX):].decode().strip())
+            if monitor and line.startswith(CHARGER_COMMAND_PREFIX):
+                monitor.set_charger(line[len(CHARGER_COMMAND_PREFIX):].strip() == b"1")
 
 
 def forward_e2e_output(source):
@@ -459,7 +465,7 @@ class TestRun:
                 command.extend(["--accessory", "none"])
 
         monitor_path = None
-        if ports.direct_usb or self.usb_serial or ports.bt_vhci:
+        if ports.direct_usb or self.usb_serial or ports.bt_vhci or not (script or args.wasm):
             runtime = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="unit-")))
             if self.usb_serial and ports.usb_ip and not script:
                 self.env["PMB887X_USB_TTY_LINK"] = str(runtime / "serial")
@@ -518,7 +524,7 @@ class TestRun:
             if e2e:
                 output = threading.Thread(target=forward_e2e_output, args=(test.stdout,))
             else:
-                output = threading.Thread(target=forward_test_output, args=(test.stdout, self.result))
+                output = threading.Thread(target=forward_test_output, args=(test.stdout, self.result, self.monitor))
             output.start()
             try:
                 yield test
