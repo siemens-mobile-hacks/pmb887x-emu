@@ -26,6 +26,7 @@ LOCK_PATH = ROOT / "build" / "unit-tests.lock"
 LOCK_HELD_ENV = "PMB887X_UNIT_LOCK_HELD"
 AUDIO_COMMAND_PREFIX = b"# HOST-CMD: AUDIO_"
 CHARGER_COMMAND_PREFIX = b"# HOST-CMD: DTR "
+ACCESSORY_COMMAND_PREFIX = b"HOST-CMD: ACCESSORY "
 AUDIO_CAPTURE_RATE_HZ = 48000
 AUDIO_DRAIN_S = 0.15
 FIRMWARE_START_S = 5
@@ -248,9 +249,11 @@ class EmulatorMonitor:
             if "return" in reply:
                 return reply["return"]
 
+    def set_accessory(self, name):
+        self.execute("qom-set", path="/machine/peripheral/IO_CONNECTOR", property="accessory", value=name)
+
     def set_cable(self, connected):
-        self.execute("qom-set", path="/machine/peripheral/IO_CONNECTOR", property="accessory",
-                     value="usb-cable" if connected else "none")
+        self.set_accessory("usb-cable" if connected else "none")
 
     def connect_cable(self):
         if not self.execute("qom-get", path="/machine/peripheral/USB_PORT", property="port.device"):
@@ -282,8 +285,10 @@ def forward_test_output(source, result, monitor=None):
                 monitor.set_charger(line[len(CHARGER_COMMAND_PREFIX):].strip() == b"1")
 
 
-def forward_e2e_output(source):
+def forward_e2e_output(source, monitor):
     for line in source:
+        if monitor and line.startswith(ACCESSORY_COMMAND_PREFIX):
+            monitor.set_accessory(line[len(ACCESSORY_COMMAND_PREFIX):].decode().strip())
         sys.stdout.buffer.write(b"# " + line.rstrip(b"\n") + b"\n")
         sys.stdout.buffer.flush()
 
@@ -465,7 +470,7 @@ class TestRun:
                 command.extend(["--accessory", "none"])
 
         monitor_path = None
-        if ports.direct_usb or self.usb_serial or ports.bt_vhci or not (script or args.wasm):
+        if ports.direct_usb or self.usb_serial or ports.bt_vhci or not args.wasm:
             runtime = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="unit-")))
             if self.usb_serial and ports.usb_ip and not script:
                 self.env["PMB887X_USB_TTY_LINK"] = str(runtime / "serial")
@@ -522,7 +527,7 @@ class TestRun:
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT if e2e else None,
         ) as test:
             if e2e:
-                output = threading.Thread(target=forward_e2e_output, args=(test.stdout,))
+                output = threading.Thread(target=forward_e2e_output, args=(test.stdout, self.monitor))
             else:
                 output = threading.Thread(target=forward_test_output, args=(test.stdout, self.result, self.monitor))
             output.start()
