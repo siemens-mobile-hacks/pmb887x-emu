@@ -132,20 +132,13 @@ static std::optional<std::string> findBoardPlatform(const std::filesystem::path 
 	if (auto platform = config["board"]["platform"].value<std::string>())
 		return platform;
 
-	auto bases = config["board"]["extends"];
-	if (!bases)
+	auto base = config["board"]["extends"];
+	if (!base)
 		return std::nullopt;
-	if (auto name = bases.value<std::string>())
-		return findBoardPlatform(path.parent_path() / *name, depth + 1);
-
-	auto *paths = bases.as_array();
-	if (!paths || (!paths->empty() && !paths->is_homogeneous(toml::node_type::string)))
-		throw std::runtime_error(path.string() + ": board.extends must be a path or an array of paths");
-	for (size_t i = paths->size(); i > 0; --i) {
-		if (auto platform = findBoardPlatform(path.parent_path() / (*paths)[i - 1].as_string()->get(), depth + 1))
-			return platform;
-	}
-	return std::nullopt;
+	auto name = base.value<std::string>();
+	if (!name)
+		throw std::runtime_error(path.string() + ": board.extends must be a path");
+	return findBoardPlatform(path.parent_path() / *name, depth + 1);
 }
 
 std::string getBoardPlatform(const std::filesystem::path &configPath) {

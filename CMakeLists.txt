@@ -118,6 +118,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
 	add_custom_command(TARGET emu POST_BUILD COMMAND ${CMAKE_COMMAND} -E make_directory "${DIST_DIR}/qemu")
 	add_custom_command(TARGET emu POST_BUILD COMMAND ${CMAKE_COMMAND} -E make_directory "${DIST_DIR}/boards")
 	add_custom_command(TARGET emu POST_BUILD COMMAND ${CMAKE_COMMAND} -E make_directory "${DIST_DIR}/boards/include")
+	add_custom_command(TARGET emu POST_BUILD COMMAND ${CMAKE_COMMAND} -E make_directory "${DIST_DIR}/boards/include/mixins")
 
 	# Copy executables
 	add_custom_command(TARGET emu POST_BUILD
@@ -135,20 +136,14 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
 	endforeach()
 
 	# Copy boards
-	file(GLOB BOARDS_LIST "${CMAKE_SOURCE_DIR}/bsp/lib/data/board/*.toml")
-	foreach(board_file IN LISTS BOARDS_LIST)
-		add_custom_command(TARGET emu POST_BUILD
-			COMMAND ${CMAKE_COMMAND} -E copy_if_different "${board_file}" "${DIST_DIR}/boards/"
-			VERBATIM
-		)
-	endforeach()
-
-	file(GLOB BOARDS_LIST "${CMAKE_SOURCE_DIR}/bsp/lib/data/board/include/*.toml")
-	foreach(board_file IN LISTS BOARDS_LIST)
-		add_custom_command(TARGET emu POST_BUILD
-			COMMAND ${CMAKE_COMMAND} -E copy_if_different "${board_file}" "${DIST_DIR}/boards/include/"
-			VERBATIM
-		)
+	foreach(board_dir IN ITEMS "" "include/" "include/mixins/")
+		file(GLOB BOARDS_LIST "${CMAKE_SOURCE_DIR}/bsp/lib/data/board/${board_dir}*.toml")
+		foreach(board_file IN LISTS BOARDS_LIST)
+			add_custom_command(TARGET emu POST_BUILD
+				COMMAND ${CMAKE_COMMAND} -E copy_if_different "${board_file}" "${DIST_DIR}/boards/${board_dir}"
+				VERBATIM
+			)
+		endforeach()
 	endforeach()
 
 	ExternalProject_Add(qemu
