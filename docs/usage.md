@@ -74,11 +74,11 @@ pmb887x-emu -f fullflash.bin --sdcard card.img
 | Phone key | Computer key |
 |-----------|--------------|
 | Navigation | Arrow keys |
-| Navigation center | `Enter` or Numpad `Enter` |
-| Left soft key | `F1` |
-| Right soft key | `F2` |
-| Send | `F3` |
-| End call | `F4` |
+| Navigation center | `Enter`, Numpad `Enter` or `Home` |
+| Left soft key | `F1` or `Insert` |
+| Right soft key | `F2` or `Page Up` |
+| Send | `F3` or `Delete` |
+| End call | `F4` or `Page Down` |
 | Music | `F5` |
 | Play/pause | `F6` |
 | Push-to-talk | `F7` |
@@ -93,6 +93,8 @@ pmb887x-emu -f fullflash.bin --sdcard card.img
 | `7` / `8` / `9` | `7` / `8` / `9` or Numpad `1` / `2` / `3` |
 | `*` | Numpad `*` |
 | `#` | Numpad `/` |
+
+On the SK65, `Enter` is the Enter key of the slide-out keyboard, and `Tab` is its left space key.
 
 ## Startup scenarios
 
