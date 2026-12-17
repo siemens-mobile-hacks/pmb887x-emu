@@ -10,11 +10,54 @@ For operator-locked firmware, set MCC+MNC (five or six digits):
 pmb887x-emu --device siemens-el71 --fullflash EL71.bin --sim-operator 26201
 ```
 
-The default IMSI starts with the operator code. An explicit IMSI must contain 15 digits and use the same prefix:
+The default IMSI has 15 digits and starts with the operator code.
+An explicit IMSI starts with the same code, has at least one more digit and at most 15 digits in total:
 
 ```bash
 pmb887x-emu --device siemens-el71 --fullflash EL71.bin \
     --sim-operator 310260 --sim-imsi 310260123456789
+```
+
+### SIM Toolkit
+
+The virtual card has the menu **Virtual SIM > Info**.
+With `-- -global gsm-sim.refresh-menu=on` it adds five items that send REFRESH, if the phone's terminal profile supports it:
+
+| Menu item | REFRESH qualifier | File list |
+| --- | --- | --- |
+| Refresh | 01, file change notification | EF_LP and optional EF_SPN |
+| Init + files | 02, initialization and file change notification | EF_LP and optional EF_SPN |
+| Init | 03, initialization | None |
+| Full refresh | 00, initialization and full file change notification | None |
+| Reset | 04, end the card session and activate again | None |
+
+Each of the first four items also changes files, so the phone has something to re-read:
+
+- the first byte of EF_LP (`3F00/7F20/6F05`) toggles between 00 and 01;
+- bit 0 of the EF_SPN (`3F00/7F20/6F46`) display condition byte toggles, if the file exists.
+
+With `--sim-storage` these changes are saved, so use a disposable storage file.
+After Reset an enabled PIN has to be entered again.
+
+### Faults for reader tests
+
+The card answers a reset with `3B1095` 3680 µs after it, plus the character time.
+These properties change the answer and inject write faults; pass them after the launcher separator, for example `-- -global gsm-sim.atr=3B10`:
+
+| Property | Effect |
+| --- | --- |
+| `gsm-sim.atr` | ATR as 1 to 33 hex bytes, `none` for no answer, or empty for the default |
+| `gsm-sim.atr-delay-us` | Delay before the first ATR character, in µs of guest time |
+| `gsm-sim.drop-record-command` | N: the Nth UPDATE RECORD is not executed and gets no reply; 0 is off |
+| `gsm-sim.drop-record-response` | N: the Nth successful UPDATE RECORD is executed and saved, but gets no reply until the next reset; 0 is off |
+
+The counters run across resets within one emulator run.
+
+`atr` can also be changed while the emulator runs; the next activation uses the new value.
+To let the phone start with a working card and break a later activation, start with `--qemu-monitor stdio` and type:
+
+```
+qom-set /machine/peripheral/SIM_CARD atr 3B10
 ```
 
 ### Authentication
@@ -50,7 +93,7 @@ pmb887x-emu --device siemens-el71 --fullflash EL71.bin --sim-pin1 1234
 Stored:
 
 - file contents;
-- invalidated files;
+- invalidation flags;
 - PIN and PUK values, attempt counters, PIN1 enabled state.
 
 Not stored, always taken from the options:
@@ -82,7 +125,30 @@ File format:
 
 - Keys under `files` are file paths from the MF.
 - Transparent files have `data`, record files have `records`.
-- Values are hex strings of the full file or record size.
+- Values are hex strings of the full file or record size, except for the files of variable size below.
+- `"invalidated": true` clears status bit b1, the file is invalidated.
+- `"access_when_invalidated": true` sets status bit b3: an invalidated file can still be read and updated under its usual access conditions.
+
+EF_SMSP (`3F00/7F10/6F42`) takes 1 to 254 records of 42 bytes, one per SMS centre slot.
+A record of 42 FF bytes is an empty slot.
+Without this entry the card has one default SMS centre.
+Service 12 in EF_SST (`3F00/7F20/6F38`) is set separately.
+Other record files have a fixed number of records.
+
+These transparent files exist only if they are listed in `files`, and their size is the size of the data:
+
+| Path | Contents | Bytes |
+| --- | --- | --- |
+| `3F00/7F20/6F11` | CPHS voice message waiting flags | 1–2 |
+| `3F00/7F20/6F13` | CPHS call forwarding flags | 1–2 |
+| `3F00/7F20/6F14` | CPHS operator name in the GSM default alphabet, FF padding | 1–254 |
+| `3F00/7F20/6F15` | CPHS customer service profile | 2–32 |
+| `3F00/7F20/6F46` | Service provider name and display condition | 17 |
+| `3F00/7F20/6F48` | Cell broadcast identifiers for SIM data download | 2–254, in pairs |
+| `3F00/7F40/6F9F` | Orange dynamic flags: bit 0 set selects the primary line, clear the auxiliary line; DF 7F40 exists only with this file | 1 |
+
+For example, `"3F00/7F20/6F11": { "data": "5A" }` marks voicemail waiting on line 1 and not on line 2.
+The optional second byte holds the fax and data flags.
 
 ## Physical SIM
 

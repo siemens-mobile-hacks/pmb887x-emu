@@ -165,7 +165,7 @@ int main(int argc, char *argv[]) {
 		.default_value("");
 
 	program.add_argument("--sim-imsi")
-		.help("Virtual SIM IMSI (15 decimal digits; derived from --sim-operator by default)")
+		.help("Virtual SIM IMSI (operator prefix plus subscriber digits, up to 15 digits total)")
 		.nargs(1)
 		.default_value("");
 
@@ -754,7 +754,7 @@ static void appendQemuOption(std::string &device, const char *name, const std::s
 
 static std::string getSimDevice(const SimOptions &sim) {
 	if (sim.source == "virtual") {
-		std::string device = "gsm-sim";
+		std::string device = "gsm-sim,id=SIM_CARD";
 		appendQemuOption(device, "operator", sim.operatorCode);
 		appendQemuOption(device, "imsi", sim.imsi);
 		appendQemuOption(device, "ki", sim.ki);
