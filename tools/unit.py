@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 
 import argparse
+from array import array
 from contextlib import ExitStack, contextmanager
 import fcntl
 import json
+import math
 import os
 from pathlib import Path
 import pty
@@ -11,6 +13,7 @@ import re
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -25,9 +28,13 @@ UNIT_ROOT = ROOT / "bsp" / "unit"
 LOCK_PATH = ROOT / "build" / "unit-tests.lock"
 LOCK_HELD_ENV = "PMB887X_UNIT_LOCK_HELD"
 AUDIO_COMMAND_PREFIX = b"# HOST-CMD: AUDIO_"
+AUDIO_PLAY_COMMAND_PREFIX = b"# HOST-CMD: AUDIO_PLAY "
 CHARGER_COMMAND_PREFIX = b"# HOST-CMD: DTR "
 ACCESSORY_COMMAND_PREFIX = b"HOST-CMD: ACCESSORY "
 AUDIO_CAPTURE_RATE_HZ = 48000
+AUDIO_INPUT_RATE_HZ = 16000
+# On the E71 test bench a tone from the laptop loudspeaker reaches the laptop microphone 22 dB lower.
+AUDIO_INPUT_COUPLING_DB = -22
 AUDIO_DRAIN_S = 0.15
 FIRMWARE_START_S = 5
 USB_SERIAL_SETTLE_S = 3
@@ -267,7 +274,30 @@ class EmulatorMonitor:
                    for port in self.execute("query-chardev"))
 
 
-def forward_test_output(source, result, monitor=None):
+class AudioInput:
+    def __init__(self, directory):
+        self.path = directory / "microphone.wav"
+        bytes_per_frame = 2
+        header = struct.pack(
+            "<4sI4s4sIHHIIHH4sI", b"RIFF", 0xFFFFFFFF, b"WAVE", b"fmt ", 16, 1, 1, AUDIO_INPUT_RATE_HZ,
+            AUDIO_INPUT_RATE_HZ * bytes_per_frame, bytes_per_frame, 16, b"data", 0xFFFFFFFF
+        )
+        self.path.write_bytes(header)
+
+    def play(self, argument):
+        fields = dict(field.split("=", 1) for field in argument.split())
+        frequency_hz = float(fields["hz"])
+        frame_count = AUDIO_INPUT_RATE_HZ * int(fields["ms"]) // 1000
+        amplitude = 32767 * 10 ** ((float(fields["db"]) + AUDIO_INPUT_COUPLING_DB) / 20)
+        step = 2 * math.pi * frequency_hz / AUDIO_INPUT_RATE_HZ
+        samples = array("h", (round(amplitude * math.sin(step * i)) for i in range(frame_count)))
+        if sys.byteorder == "big":
+            samples.byteswap()
+        with open(self.path, "ab") as stream:
+            stream.write(samples.tobytes())
+
+
+def forward_test_output(source, result, monitor=None, audio_input=None):
     pending = b""
     while data := source.read1(4096):
         sys.stdout.buffer.write(data)
@@ -279,7 +309,10 @@ def forward_test_output(source, result, monitor=None):
                 result["failed"] = True
             if line.startswith(b"# result: "):
                 result["passed"] = b"PASS" in line and b"(0 failed)" in line
-            if line.startswith(AUDIO_COMMAND_PREFIX):
+            if line.startswith(AUDIO_PLAY_COMMAND_PREFIX):
+                if audio_input:
+                    audio_input.play(line[len(AUDIO_PLAY_COMMAND_PREFIX):].decode())
+            elif line.startswith(AUDIO_COMMAND_PREFIX):
                 result["audio_commands"].append(line[len(AUDIO_COMMAND_PREFIX):].decode().strip())
             if monitor and line.startswith(CHARGER_COMMAND_PREFIX):
                 monitor.set_charger(line[len(CHARGER_COMMAND_PREFIX):].strip() == b"1")
@@ -442,7 +475,7 @@ def install_typescript_dependencies():
 
 
 class TestRun:
-    def __init__(self, stack, args, ports, launcher, qemu, script):
+    def __init__(self, stack, args, ports, launcher, qemu, script, audio_input=None):
         self.env = os.environ.copy()
         for key in ("PMB887X_USB_IP", "PMB887X_USB_SERIAL", "PMB887X_USB_TTY_LINK", "PMB887X_BT_VHCI"):
             self.env.pop(key, None)
@@ -454,6 +487,7 @@ class TestRun:
         self.usb_pair = None
         self.serial_fds = {}
         self.monitor = None
+        self.audio_input = audio_input
         self.result = {"failed": False, "passed": False, "audio_commands": []}
 
         command = [ROOT / "build" / "pmb887x-emu", "--device", args.device, "--serial", self.uart.qemu_path]
@@ -529,7 +563,9 @@ class TestRun:
             if e2e:
                 output = threading.Thread(target=forward_e2e_output, args=(test.stdout, self.monitor))
             else:
-                output = threading.Thread(target=forward_test_output, args=(test.stdout, self.result, self.monitor))
+                output = threading.Thread(
+                    target=forward_test_output, args=(test.stdout, self.result, self.monitor, self.audio_input)
+                )
             output.start()
             try:
                 yield test
@@ -599,6 +635,9 @@ def main():
         "--audio-capture", action="store_true", help="record QEMU audio and check it against the AUDIO host commands"
     )
     parser.add_argument(
+        "--audio-input", action="store_true", help="feed the QEMU microphone with the AUDIO_PLAY host commands"
+    )
+    parser.add_argument(
         "--wasm", type=Path, metavar="QEMU_JS",
         help="run QEMU from its WebAssembly build (qemu-system-arm.js) in node"
     )
@@ -618,8 +657,8 @@ def main():
         e2e_test = find_e2e_test(test_name)
         if e2e_test is None:
             parser.error(f"e2e test not found: {E2E_ROOT / test_name / test_name}.ts or .py")
-        if args.audio_capture:
-            parser.error("--audio-capture is valid only for BSP unit tests")
+        if args.audio_capture or args.audio_input:
+            parser.error("--audio-capture and --audio-input are valid only for BSP unit tests")
         if args.fullflash is None:
             parser.error("e2e tests need --fullflash")
 
@@ -647,13 +686,22 @@ def main():
         return 2
 
     audio_path = None
-    if args.audio_capture:
-        audio_path = Path(tempfile.mkdtemp(prefix="unit-audio-")) / "audio.wav"
-        qemu.extend(["-audio", f"driver=wav,path={audio_path},out.frequency={AUDIO_CAPTURE_RATE_HZ},preserve-burst-gaps=on"])
+    audio_dir = None
+    audio_options = []
+    if args.audio_capture or args.audio_input:
+        audio_dir = Path(tempfile.mkdtemp(prefix="unit-audio-"))
+        audio_path = audio_dir / "audio.wav"
+        audio_options = [f"driver=wav,path={audio_path},out.frequency={AUDIO_CAPTURE_RATE_HZ},preserve-burst-gaps=on"]
 
     try:
         with ExitStack() as stack:
-            run = TestRun(stack, args, ports, launcher, qemu, e2e_test)
+            audio_input = None
+            if args.audio_input:
+                audio_input = AudioInput(audio_dir)
+                audio_options.append(f"in-path={audio_input.path}")
+            if audio_options:
+                qemu.extend(["-audio", ",".join(audio_options)])
+            run = TestRun(stack, args, ports, launcher, qemu, e2e_test, audio_input)
             if e2e_test:
                 status = run.run_e2e(e2e_test)
             else:
@@ -668,10 +716,10 @@ def main():
         status = 1
     if e2e_test:
         print_e2e_result(args.unit, status == 0)
-    if audio_path:
-        if status == 0 and not check_audio(audio_path, run.result["audio_commands"]):
-            return 1
-        shutil.rmtree(audio_path.parent)
+    if args.audio_capture and status == 0 and not check_audio(audio_path, run.result["audio_commands"]):
+        return 1
+    if audio_dir:
+        shutil.rmtree(audio_dir)
     return status
 
 

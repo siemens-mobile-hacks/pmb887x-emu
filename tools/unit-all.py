@@ -88,6 +88,8 @@ def load_config(unit_root):
 
         if not isinstance(test.get("audio_capture", False), bool):
             raise ValueError(f"test {name} audio_capture must be a boolean")
+        if not isinstance(test.get("audio_input", False), bool):
+            raise ValueError(f"test {name} audio_input must be a boolean")
 
     return {"tests": tests, "fullflashes": fullflashes, "unit_root": unit_root}
 
@@ -135,6 +137,7 @@ def select_jobs(config, test_names, device_names, timeout_override=None, wasm=No
                 "fullflash": get_fullflash_path(config["fullflashes"].get(device)),
                 "timeout": timeout,
                 "audio_capture": test.get("audio_capture", False),
+                "audio_input": test.get("audio_input", False),
             })
 
     return jobs, skipped
@@ -170,6 +173,8 @@ def build_command(job, no_build, no_bsp_build=False, wasm=None):
         command.append("--no-bsp-build")
     if job["audio_capture"]:
         command.append("--audio-capture")
+    if job["audio_input"]:
+        command.append("--audio-input")
     if wasm is not None:
         command.extend(["--wasm", wasm.resolve()])
     command.extend(["--", "--headless"])
