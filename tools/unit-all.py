@@ -3,6 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from fnmatch import fnmatchcase
+from functools import partial
 import os
 from pathlib import Path
 import re
@@ -12,8 +13,9 @@ import sys
 import threading
 import tomllib
 
-from unit import E2E_ROOT, LOCK_HELD_ENV, acquire_run_lock, build_units, find_e2e_test, split_test_name
-from unit import UNIT_ROOT, install_typescript_dependencies, load_test_manifest
+from unit import E2E_ROOT, NODE_MODULES_LOCK, QEMU_INSTALL_LOCK, UNIT_ROOT, build_qemu, build_units, find_e2e_test
+from unit import install_typescript_dependencies, load_test_manifest, lock_resource, split_test_name
+from unit import typescript_dependencies_installed, unit_build_lock
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -305,9 +307,16 @@ def run_jobs(args, jobs, skipped):
     return print_summary(failures, passed, skipped, colors, interrupted)
 
 
+def build_locked(path, build):
+    lock = lock_resource(path, build=build)
+    if lock is None:
+        return False
+    lock.close()
+    return True
+
+
 def build_parallel_jobs(args, jobs):
-    if not args.no_build and not args.wasm and \
-            subprocess.run([ROOT / "tools" / "build.sh"], cwd=ROOT).returncode != 0:
+    if not args.no_build and not args.wasm and not build_locked(QEMU_INSTALL_LOCK, build_qemu):
         return False
     units_by_device = {}
     has_typescript_tests = False
@@ -321,9 +330,12 @@ def build_parallel_jobs(args, jobs):
         if name not in units:
             units.append(name)
     for device, units in units_by_device.items():
-        if not build_units(args.unit_root, device, units, os.cpu_count()):
+        build = partial(build_units, args.unit_root, device, units, os.cpu_count())
+        if not build_locked(unit_build_lock(args.unit_root, device), build):
             return False
-    return not (units_by_device or has_typescript_tests) or install_typescript_dependencies()
+    if not (units_by_device or has_typescript_tests) or typescript_dependencies_installed():
+        return True
+    return build_locked(NODE_MODULES_LOCK, install_typescript_dependencies)
 
 
 def run_job_buffered(command, processes, lock):
@@ -415,10 +427,6 @@ def main(argv=None):
         print("error: no tests match the selection", file=sys.stderr)
         return 2
 
-    run_lock = acquire_run_lock()
-    if run_lock is None:
-        return 2
-    os.environ[LOCK_HELD_ENV] = "1"
     if args.jobs > 1:
         return run_jobs_parallel(args, jobs, skipped)
     return run_jobs(args, jobs, skipped)

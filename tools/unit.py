@@ -4,6 +4,7 @@ import argparse
 from array import array
 from contextlib import ExitStack, contextmanager
 import fcntl
+from functools import partial
 import json
 import math
 import os
@@ -25,8 +26,9 @@ import tty
 
 ROOT = Path(__file__).resolve().parent.parent
 UNIT_ROOT = ROOT / "bsp" / "unit"
-LOCK_PATH = ROOT / "build" / "unit-tests.lock"
-LOCK_HELD_ENV = "PMB887X_UNIT_LOCK_HELD"
+QEMU_INSTALL_LOCK = ROOT / "build" / "qemu-install.lock"
+NODE_MODULES_LOCK = ROOT / "build" / "node-modules.lock"
+BT_VHCI_LOCK = ROOT / "build" / "bt-vhci.lock"
 AUDIO_COMMAND_PREFIX = b"# HOST-CMD: AUDIO_"
 AUDIO_PLAY_COMMAND_PREFIX = b"# HOST-CMD: AUDIO_PLAY "
 CHARGER_COMMAND_PREFIX = b"# HOST-CMD: DTR "
@@ -39,6 +41,7 @@ AUDIO_DRAIN_S = 0.15
 FIRMWARE_START_S = 5
 USB_SERIAL_SETTLE_S = 3
 BSP_ROOT = ROOT / "bsp"
+TYPESCRIPT_INSTALL_MARKER = BSP_ROOT / "node_modules" / ".modules.yaml"
 E2E_ROOT = BSP_ROOT / "e2e"
 E2E_RUNNERS = {
     ".ts": [E2E_ROOT / "node_modules" / ".bin" / "tsx"],
@@ -368,20 +371,36 @@ def check_audio(audio_path, commands):
     return passed
 
 
-def acquire_run_lock():
-    LOCK_PATH.parent.mkdir(parents=True, exist_ok=True)
-    lock = open(LOCK_PATH, "w")
+def wait_flock(lock, mode, path):
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(lock, mode | fcntl.LOCK_NB)
     except BlockingIOError:
-        lock.close()
-        print("error: another unit.py or unit-all.py run is in progress", file=sys.stderr)
-        return None
+        print(f"waiting for {path}", file=sys.stderr, flush=True)
+        fcntl.flock(lock, mode)
+
+
+def lock_resource(path, exclusive=False, build=None):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = open(path, "w")
+    if build is not None:
+        wait_flock(lock, fcntl.LOCK_EX, path)
+        if not build():
+            lock.close()
+            return None
+    wait_flock(lock, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH, path)
     return lock
+
+
+def build_qemu():
+    return subprocess.run([ROOT / "tools" / "build.sh"], cwd=ROOT).returncode == 0
 
 
 def unit_build_dir(unit_root, device):
     return unit_root / "build" / device
+
+
+def unit_build_lock(unit_root, device):
+    return unit_root / "build" / f"{device}.lock"
 
 
 def build_units(unit_root, device, units, jobs=None):
@@ -462,15 +481,19 @@ def find_e2e_test(name):
     return None
 
 
-def install_typescript_dependencies():
-    install_marker = BSP_ROOT / "node_modules" / ".modules.yaml"
+def typescript_dependencies_installed():
     lockfile = BSP_ROOT / "pnpm-lock.yaml"
-    if install_marker.is_file() and lockfile.stat().st_mtime_ns <= install_marker.stat().st_mtime_ns:
+    return TYPESCRIPT_INSTALL_MARKER.is_file() and \
+        lockfile.stat().st_mtime_ns <= TYPESCRIPT_INSTALL_MARKER.stat().st_mtime_ns
+
+
+def install_typescript_dependencies():
+    if typescript_dependencies_installed():
         return True
     command = ["pnpm", "--dir", BSP_ROOT, "install", "--frozen-lockfile", "--prefer-offline"]
     if subprocess.run(command, cwd=ROOT).returncode != 0:
         return False
-    install_marker.touch()
+    TYPESCRIPT_INSTALL_MARKER.touch()
     return True
 
 
@@ -666,11 +689,6 @@ def main():
         if args.fullflash is None:
             parser.error("e2e tests need --fullflash")
 
-    if os.environ.get(LOCK_HELD_ENV) is None:
-        run_lock = acquire_run_lock()
-        if run_lock is None:
-            return 2
-
     args.unit_root = args.unit_root.resolve()
     build_dir = unit_build_dir(args.unit_root, args.device)
     manifest = (E2E_ROOT if e2e_test else args.unit_root) / "tests.toml"
@@ -681,13 +699,23 @@ def main():
     except (OSError, ValueError) as error:
         parser.error(str(error))
 
-    if not args.no_build and not args.wasm and subprocess.run([ROOT / "tools" / "build.sh"], cwd=ROOT).returncode != 0:
-        return 2
-
-    if e2e_test is None and not args.no_bsp_build and not build_units(args.unit_root, args.device, [test_name]):
-        return 2
-    if (e2e_test is None or e2e_test.suffix == ".ts") and not install_typescript_dependencies():
-        return 2
+    resources = []
+    if not args.wasm:
+        resources.append((QEMU_INSTALL_LOCK, False, None if args.no_build else build_qemu))
+    if e2e_test is None:
+        build_test = None if args.no_bsp_build else partial(build_units, args.unit_root, args.device, [test_name])
+        resources.append((unit_build_lock(args.unit_root, args.device), False, build_test))
+    if e2e_test is None or e2e_test.suffix == ".ts":
+        install = None if typescript_dependencies_installed() else install_typescript_dependencies
+        resources.append((NODE_MODULES_LOCK, False, install))
+    if ports.bt_vhci:
+        resources.append((BT_VHCI_LOCK, True, None))
+    locks = []
+    for path, exclusive, build in resources:
+        lock = lock_resource(path, exclusive, build)
+        if lock is None:
+            return 2
+        locks.append(lock)
 
     audio_path = None
     audio_dir = None
