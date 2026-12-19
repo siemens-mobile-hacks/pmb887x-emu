@@ -477,7 +477,9 @@ def install_typescript_dependencies():
 class TestRun:
     def __init__(self, stack, args, ports, launcher, qemu, script, audio_input=None):
         self.env = os.environ.copy()
-        for key in ("PMB887X_USB_IP", "PMB887X_USB_SERIAL", "PMB887X_USB_TTY_LINK", "PMB887X_BT_VHCI"):
+        for key in (
+            "PMB887X_USB_IP", "PMB887X_USB_SERIAL", "PMB887X_USB_TTY_LINK", "PMB887X_BT_VHCI", "PMB887X_AUDIO_INPUT"
+        ):
             self.env.pop(key, None)
         self.usb_serial = ports.usb_serial
         self.usb_ip = None
@@ -488,6 +490,8 @@ class TestRun:
         self.serial_fds = {}
         self.monitor = None
         self.audio_input = audio_input
+        if audio_input:
+            self.env["PMB887X_AUDIO_INPUT"] = "1"
         self.result = {"failed": False, "passed": False, "audio_commands": []}
 
         command = [ROOT / "build" / "pmb887x-emu", "--device", args.device, "--serial", self.uart.qemu_path]
