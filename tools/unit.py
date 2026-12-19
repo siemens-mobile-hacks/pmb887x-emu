@@ -435,10 +435,10 @@ def parse_transports(defaults, options):
     ports, launcher = parser.parse_known_args(launcher)
     flags = {arg.partition("=")[0] for arg in launcher}
     if ports.bt_vhci:
-        if os.environ.get("BT_HOST_ADDRESS") or os.environ.get("BT_HOST_TRANSPORT"):
+        if os.environ.get("BT_HOST_ADDRESS"):
             ports.bt_vhci = False
         elif flags.intersection({"--bt-hci", "--bt-rootcanal", "--bt-socket", "--bt-usb-ip"}):
-            raise ValueError("External Bluetooth controller requires BT_HOST_ADDRESS or BT_HOST_TRANSPORT")
+            raise ValueError("External Bluetooth controller requires BT_HOST_ADDRESS")
         else:
             launcher.append("--bt-vhci")
 
