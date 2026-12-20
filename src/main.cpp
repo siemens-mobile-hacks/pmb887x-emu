@@ -227,6 +227,12 @@ int main(int argc, char *argv[]) {
 		.help("Accessory from the board config plugged into the system connector")
 		.nargs(1);
 
+	program.add_group("Camera options");
+
+	program.add_argument("--camera")
+		.help("Picture in front of the camera lens: image:FILE.png, video:FILE or webcam")
+		.nargs(1);
+
 	program.add_group("GSM options");
 
 	auto &gsmNetwork = program.add_mutually_exclusive_group();
@@ -666,6 +672,16 @@ int main(int argc, char *argv[]) {
 	if (program.present("--accessory")) {
 		qemuArgs.emplace_back("-global");
 		qemuArgs.emplace_back("accessory-connector.accessory=" + program.get<std::string>("--accessory"));
+	}
+
+	if (auto camera = program.present("--camera")) {
+		try {
+			auto cameraArgs = getQemuCameraArguments(*camera);
+			qemuArgs.insert(qemuArgs.end(), cameraArgs.begin(), cameraArgs.end());
+		} catch (const std::exception &error) {
+			spdlog::error("{}", error.what());
+			return 1;
+		}
 	}
 
 	auto simDevice = getSimDevice(sim);

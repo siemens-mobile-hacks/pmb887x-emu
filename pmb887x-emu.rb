@@ -20,6 +20,8 @@ class Pmb887xEmu < Formula
   depends_on "capstone"
   depends_on "gettext"
   depends_on "glib"
+  depends_on "gstreamer"
+  depends_on "libpng"
   depends_on "libslirp"
   depends_on "pixman"
 

@@ -3,6 +3,7 @@
 #include "utils/string.h"
 
 #include <charconv>
+#include <filesystem>
 #include <set>
 #include <stdexcept>
 
@@ -141,4 +142,22 @@ std::vector<std::string> getQemuBluetoothArguments(const BluetoothOptions &bt) {
 		});
 	}
 	return args;
+}
+
+std::vector<std::string> getQemuCameraArguments(const std::string &camera) {
+	const std::string imagePrefix = "image:";
+	const std::string videoPrefix = "video:";
+	std::string object;
+	if (camera == "webcam") {
+		object = "videodev-webcam,id=camera0";
+	} else if (camera.starts_with(imagePrefix) && camera.size() > imagePrefix.size()) {
+		auto file = std::filesystem::absolute(camera.substr(imagePrefix.size())).string();
+		object = "videodev-image,id=camera0,file=" + escapeQemuOptionValue(file);
+	} else if (camera.starts_with(videoPrefix) && camera.size() > videoPrefix.size()) {
+		auto file = std::filesystem::absolute(camera.substr(videoPrefix.size())).string();
+		object = "videodev-video,id=camera0,file=" + escapeQemuOptionValue(file);
+	} else {
+		throw std::invalid_argument("--camera must be image:FILE, video:FILE or webcam");
+	}
+	return { "-object", object };
 }

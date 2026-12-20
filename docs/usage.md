@@ -113,6 +113,28 @@ pmb887x-emu -f fullflash.bin --accessory none
 pmb887x-emu -f fullflash.bin --accessory data-cable
 ```
 
+## Camera
+
+Use `--camera` to choose what the camera lens of a phone with a camera sees.
+Without it the camera sees darkness.
+
+| Value | Picture |
+|---|---|
+| `image:FILE.png` | one still image |
+| `video:FILE` | a video or animated file GStreamer can decode, looped and played in guest time: the same frames at the same guest moments on every host |
+| `webcam` | the host webcam (GStreamer `autovideosrc`), newest frame at every sensor frame; the camera sees darkness until the webcam has opened |
+
+The picture is scaled to fill the sensor frame, and the excess of the other aspect ratio is cropped around the centre.
+
+```sh
+pmb887x-emu -f fullflash.bin --camera image:photo.png
+pmb887x-emu -f fullflash.bin --camera video:clip.mp4
+pmb887x-emu -f fullflash.bin --camera webcam
+```
+
+`video:` and `webcam` need GStreamer with its base plugins; decoding a file also needs the plugins for its format (for example `gstreamer1.0-libav` on Debian and Ubuntu).
+On macOS the first `--camera webcam` asks for camera access for the terminal that started the emulator.
+
 ## Serial
 
 ```sh

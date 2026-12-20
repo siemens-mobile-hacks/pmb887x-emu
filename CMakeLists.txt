@@ -101,6 +101,8 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
 		--enable-trace-backends=nop
 		--enable-gtk
 		--enable-pixman
+		--enable-png
+		--enable-gstreamer
 		--enable-iconv
 		--enable-opengl
 		--enable-dsound
@@ -131,6 +133,16 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
 	foreach(dll_file IN LISTS SYSROOT_DLLS)
 		add_custom_command(TARGET emu POST_BUILD
 			COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dll_file}" "${DIST_DIR}/qemu"
+			VERBATIM
+		)
+	endforeach()
+
+	# GStreamer finds its plugins in ../lib/gstreamer-1.0 next to the directory of its DLL
+	file(GLOB GSTREAMER_PLUGINS "${MINGW_DLL_DIR}/../lib/gstreamer-1.0/*.dll")
+	add_custom_command(TARGET emu POST_BUILD COMMAND ${CMAKE_COMMAND} -E make_directory "${DIST_DIR}/lib/gstreamer-1.0")
+	foreach(plugin_file IN LISTS GSTREAMER_PLUGINS)
+		add_custom_command(TARGET emu POST_BUILD
+			COMMAND ${CMAKE_COMMAND} -E copy_if_different "${plugin_file}" "${DIST_DIR}/lib/gstreamer-1.0"
 			VERBATIM
 		)
 	endforeach()
@@ -174,6 +186,8 @@ else()
 		--enable-gettext
 		--enable-iconv
 		--enable-pixman
+		--enable-png
+		--enable-gstreamer
 		--enable-tcg
 		--enable-capstone
 		--enable-slirp
@@ -249,6 +263,8 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	set(CPACK_DEBIAN_PACKAGE_HOMEPAGE "https://github.com/siemens-mobile-hacks/pmb887x-emu")
 	set(CPACK_DEBIAN_PACKAGE_SECTION otherosfs)
 	set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+	set(CPACK_DEBIAN_PACKAGE_DEPENDS "gstreamer1.0-plugins-base")
+	set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-libav")
 	set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 	include(CPack)
 endif()

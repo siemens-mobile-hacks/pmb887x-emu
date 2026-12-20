@@ -39,6 +39,11 @@ RUN printf '[options]\nSigLevel = Required DatabaseOptional\n\n[%s]\n' "${MSYS2_
 		${MSYS2_PACKAGE_PREFIX}-SDL2 \
 		${MSYS2_PACKAGE_PREFIX}-gettext-runtime \
 		${MSYS2_PACKAGE_PREFIX}-glib2 \
+		${MSYS2_PACKAGE_PREFIX}-gst-libav \
+		${MSYS2_PACKAGE_PREFIX}-gst-plugins-bad \
+		${MSYS2_PACKAGE_PREFIX}-gst-plugins-base \
+		${MSYS2_PACKAGE_PREFIX}-gst-plugins-good \
+		${MSYS2_PACKAGE_PREFIX}-gstreamer \
 		${MSYS2_PACKAGE_PREFIX}-gtk3 \
 		${MSYS2_PACKAGE_PREFIX}-libepoxy \
 		${MSYS2_PACKAGE_PREFIX}-libjpeg-turbo \

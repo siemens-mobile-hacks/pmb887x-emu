@@ -145,3 +145,17 @@ TEST_CASE("QEMU Bluetooth arguments reject conflicting controllers") {
 	CHECK_THROWS_AS(getQemuBluetoothArguments({ .vhci = true, .socket = "/tmp/bt" }), std::invalid_argument);
 	CHECK_THROWS_AS(getQemuBluetoothArguments({ .vhci = true, .usbIp = "localhost:3241" }), std::invalid_argument);
 }
+
+TEST_CASE("QEMU camera arguments create one video input backend") {
+	using Args = std::vector<std::string>;
+
+	CHECK(getQemuCameraArguments("webcam") == Args{ "-object", "videodev-webcam,id=camera0" });
+	CHECK(getQemuCameraArguments("image:/tmp/a,b.png") == Args{
+		"-object", "videodev-image,id=camera0,file=/tmp/a,,b.png"
+	});
+	CHECK(getQemuCameraArguments("video:/tmp/clip,1.mp4") == Args{
+		"-object", "videodev-video,id=camera0,file=/tmp/clip,,1.mp4"
+	});
+	CHECK_THROWS_AS(getQemuCameraArguments("image:"), std::invalid_argument);
+	CHECK_THROWS_AS(getQemuCameraArguments("photo.png"), std::invalid_argument);
+}

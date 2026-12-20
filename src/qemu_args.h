@@ -28,3 +28,5 @@ struct BluetoothOptions {
 };
 
 std::vector<std::string> getQemuBluetoothArguments(const BluetoothOptions &bt);
+
+std::vector<std::string> getQemuCameraArguments(const std::string &camera);
