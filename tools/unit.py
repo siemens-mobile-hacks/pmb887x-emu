@@ -10,6 +10,7 @@ import math
 import os
 from pathlib import Path
 import pty
+import random
 import re
 import shutil
 import signal
@@ -35,6 +36,10 @@ CHARGER_COMMAND_PREFIX = b"# HOST-CMD: DTR "
 ACCESSORY_COMMAND_PREFIX = b"HOST-CMD: ACCESSORY "
 AUDIO_CAPTURE_RATE_HZ = 48000
 AUDIO_INPUT_RATE_HZ = 16000
+PHONE_AUDIO_RATE_HZ = 8000
+PHONE_SIM_OPERATOR = "00101"
+PHONE_MSIN_DIGITS = 10
+PHONE_NUMBERS = range(10 ** 8, 10 ** 9)
 # On the E71 test bench a tone from the laptop loudspeaker reaches the laptop microphone 22 dB lower.
 AUDIO_INPUT_COUPLING_DB = -22
 AUDIO_DRAIN_S = 0.15
@@ -278,12 +283,12 @@ class EmulatorMonitor:
 
 
 class AudioInput:
-    def __init__(self, directory):
+    def __init__(self, directory, rate_hz=AUDIO_INPUT_RATE_HZ):
         self.path = directory / "microphone.wav"
         bytes_per_frame = 2
         header = struct.pack(
-            "<4sI4s4sIHHIIHH4sI", b"RIFF", 0xFFFFFFFF, b"WAVE", b"fmt ", 16, 1, 1, AUDIO_INPUT_RATE_HZ,
-            AUDIO_INPUT_RATE_HZ * bytes_per_frame, bytes_per_frame, 16, b"data", 0xFFFFFFFF
+            "<4sI4s4sIHHIIHH4sI", b"RIFF", 0xFFFFFFFF, b"WAVE", b"fmt ", 16, 1, 1, rate_hz,
+            rate_hz * bytes_per_frame, bytes_per_frame, 16, b"data", 0xFFFFFFFF
         )
         self.path.write_bytes(header)
 
@@ -329,6 +334,13 @@ def forward_e2e_output(source, monitor):
         sys.stdout.buffer.flush()
 
 
+def forward_labeled_output(source, label):
+    prefix = f"[{label}] ".encode()
+    for line in source:
+        sys.stdout.buffer.write(prefix + line)
+        sys.stdout.buffer.flush()
+
+
 def print_e2e_result(unit, passed):
     if passed:
         print(f"ok 1 - {unit}\n1..1\n# result: PASS (0 failed)", flush=True)
@@ -336,12 +348,13 @@ def print_e2e_result(unit, passed):
         print(f"not ok 1 - {unit}\n1..1\n# result: FAIL (1 failed)", flush=True)
 
 
-def wait_for_test(test, emulator, timeout, deadline, connected=None):
+def wait_for_test(test, emulators, timeout, deadline, connected=None):
     while True:
         test_status = test.poll()
         if test_status is not None:
             return test_status
-        check_emulator(emulator)
+        for emulator in emulators:
+            check_emulator(emulator)
         if connected and not connected():
             print("USB serial port disconnected during the test", file=sys.stderr)
             return 1
@@ -433,6 +446,9 @@ def load_test_manifest(path):
         arguments = test.get("emulator_args", [])
         if not isinstance(arguments, list) or not all(isinstance(arg, str) for arg in arguments):
             raise ValueError(f"{name} emulator_args must be an array of strings")
+        phones = test.get("phones", 1)
+        if not isinstance(phones, int) or isinstance(phones, bool) or phones < 1:
+            raise ValueError(f"{name} phones must be a positive integer")
     return tests
 
 
@@ -498,7 +514,7 @@ def install_typescript_dependencies():
 
 
 class TestRun:
-    def __init__(self, stack, args, ports, launcher, qemu, script, audio_input=None):
+    def __init__(self, stack, args, ports, launcher, qemu, script, audio_input=None, label=None):
         self.env = os.environ.copy()
         for key in (
             "PMB887X_USB_IP", "PMB887X_USB_SERIAL", "PMB887X_USB_TTY_LINK", "PMB887X_BT_VHCI", "PMB887X_AUDIO_INPUT"
@@ -543,7 +559,12 @@ class TestRun:
         emulator_env = None
         if args.wasm:
             command, emulator_env = wasm_emulator_command(command, args.wasm.resolve())
-        self.emulator = subprocess.Popen(command, cwd=ROOT, env=emulator_env, start_new_session=True)
+        stdout, stderr = (subprocess.PIPE, subprocess.STDOUT) if label else (None, None)
+        self.emulator = subprocess.Popen(
+            command, cwd=ROOT, env=emulator_env, start_new_session=True, stdout=stdout, stderr=stderr
+        )
+        if label:
+            threading.Thread(target=forward_labeled_output, args=(self.emulator.stdout, label), daemon=True).start()
         stack.callback(stop, self.emulator)
         if script:
             time.sleep(FIRMWARE_START_S)
@@ -609,16 +630,19 @@ class TestRun:
                     self.usb_pair.start()
                 else:
                     Path(self.env["PMB887X_USB_TTY_LINK"]).symlink_to(path)
-            status = wait_for_test(test, self.emulator, self.timeout, self.deadline)
+            status = wait_for_test(test, [self.emulator], self.timeout, self.deadline)
         if status:
             return status
         return 0 if self.result["passed"] and not self.result["failed"] else 1
 
-    def run_e2e(self, script):
+    def run_e2e(self, script, phones=None):
+        phones = phones or [self]
+
         def run(path, connected=None):
-            command = [*E2E_RUNNERS[script.suffix], script, path]
+            command = [*E2E_RUNNERS[script.suffix], script, path, *(phone.uart.test_path for phone in phones[1:])]
             with self.test_process(command, script.parent, e2e=True) as test:
-                return wait_for_test(test, self.emulator, self.timeout, self.deadline, connected)
+                emulators = [phone.emulator for phone in phones]
+                return wait_for_test(test, emulators, self.timeout, self.deadline, connected)
 
         if not self.usb_serial:
             return run(self.uart.test_path)
@@ -636,6 +660,32 @@ class TestRun:
             if status:
                 return status
         return 0
+
+
+def run_phones(stack, args, ports, launcher, qemu, script, count):
+    directory = Path(tempfile.mkdtemp(prefix="unit-phones-"))
+    phones = []
+    audio = []
+    for index, number in enumerate(random.sample(PHONE_NUMBERS, count)):
+        phone_dir = directory / f"phone{index + 1}"
+        phone_dir.mkdir()
+        microphone = AudioInput(phone_dir, PHONE_AUDIO_RATE_HZ)
+        speaker = phone_dir / "speaker.wav"
+        audio_options = (
+            f"driver=wav,path={speaker},out.frequency={PHONE_AUDIO_RATE_HZ},out.channels=1,preserve-burst-gaps=on,"
+            f"in-path={microphone.path}"
+        )
+        phone_launcher = [*launcher, "--sim-imsi", f"{PHONE_SIM_OPERATOR}{number:0{PHONE_MSIN_DIGITS}d}"]
+        phone_qemu = [*qemu, "-audio", audio_options]
+        phones.append(TestRun(stack, args, ports, phone_launcher, phone_qemu, script, label=f"phone {index + 1}"))
+        audio.append({"microphone": str(microphone.path), "speaker": str(speaker)})
+    phones[0].env["PMB887X_PHONES"] = json.dumps(audio)
+    status = phones[0].run_e2e(script, phones)
+    if status == 0:
+        shutil.rmtree(directory)
+    else:
+        print(f"test runner: kept the phone audio in {directory}", file=sys.stderr)
+    return status
 
 
 def main():
@@ -699,6 +749,10 @@ def main():
     except (OSError, ValueError) as error:
         parser.error(str(error))
 
+    phones = config.get("phones", 1)
+    if phones > 1 and (e2e_test is None or ports.usb_serial or ports.bt_vhci):
+        parser.error(f"{args.unit}: several phones need an e2e test without USB serial or Bluetooth")
+
     resources = []
     if not args.wasm:
         resources.append((QEMU_INSTALL_LOCK, False, None if args.no_build else build_qemu))
@@ -733,10 +787,12 @@ def main():
                 audio_options.append(f"in-path={audio_input.path}")
             if audio_options:
                 qemu.extend(["-audio", ",".join(audio_options)])
-            run = TestRun(stack, args, ports, launcher, qemu, e2e_test, audio_input)
-            if e2e_test:
-                status = run.run_e2e(e2e_test)
+            if phones > 1:
+                status = run_phones(stack, args, ports, launcher, qemu, e2e_test, phones)
+            elif e2e_test:
+                status = TestRun(stack, args, ports, launcher, qemu, e2e_test).run_e2e(e2e_test)
             else:
+                run = TestRun(stack, args, ports, launcher, qemu, e2e_test, audio_input)
                 status = run.run_unit(args.unit_root, build_dir / (test_name + ".bin"))
                 if audio_path and status == 0:
                     time.sleep(AUDIO_DRAIN_S)
