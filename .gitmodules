@@ -22,3 +22,6 @@
 [submodule "third_party/ptr89"]
 	path = third_party/ptr89
 	url = https://github.com/siemens-mobile-hacks/ptr89
+[submodule "hwdb"]
+	path = hwdb
+	url = https://github.com/siemens-mobile-hacks/hwdb
