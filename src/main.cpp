@@ -9,7 +9,6 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -380,7 +379,6 @@ int main(int argc, char *argv[]) {
 	}
 
 	std::vector<std::string> qemuArgs;
-	std::unordered_map<std::string, std::string> qemuEnv;
 	std::string qemuBin;
 	try {
 		qemuBin = getQemuBinaryPath();
@@ -437,25 +435,16 @@ int main(int argc, char *argv[]) {
 		return 1;
 	}
 
+	std::string boardConfig;
 	std::string platform;
 	try {
 		device = resolveDeviceAlias(device.empty() ? detectDevice(fullflash) : device);
-		qemuEnv["PMB887X_BOARD"] = getBoardConfigPath(device);
-		platform = getBoardPlatform(qemuEnv["PMB887X_BOARD"]);
+		boardConfig = getBoardConfigPath(device);
+		platform = getBoardPlatform(boardConfig);
 	} catch (const std::exception &error) {
 		spdlog::error("{}", error.what());
 		return 1;
 	}
-	qemuEnv["PMB887X_STARTUP"] = startup;
-
-	if (program.get<bool>("--qemu-stop-on-exception"))
-		qemuEnv["QEMU_ARM_STOP_ON_EXCP"] = "1";
-
-	if (program.get<bool>("--wait-for-serial"))
-		qemuEnv["PMB887X_WAIT_FOR_SERIAL"] = "1";
-
-	if (program.get<bool>("--memory-timing"))
-		qemuEnv["PMB887X_MEMORY_TIMING"] = "1";
 
 	FlashOptions flash0 = {
 		.otp0 = program.get<std::string>("--flash-otp0"),
@@ -530,7 +519,13 @@ int main(int argc, char *argv[]) {
 	auto clockArguments = getQemuClockArguments(program.present("--qemu-accel"), program.present("--qemu-icount"));
 	qemuArgs.insert(qemuArgs.end(), clockArguments.begin(), clockArguments.end());
 
-	std::string machine = "pmb887x";
+	std::string machine = "pmb887x,board=" + boardConfig + ",startup=" + startup;
+	if (program.get<bool>("--qemu-stop-on-exception"))
+		machine += ",stop-on-exception=on";
+	if (program.get<bool>("--wait-for-serial"))
+		machine += ",wait-for-serial=on";
+	if (program.get<bool>("--memory-timing"))
+		machine += ",memory-timing=on";
 	bool builtinCell = !program.is_used("--gsm-osmotrx") && !program.is_used("--gsm-trxmux") &&
 		!program.get<bool>("--gsm-off");
 	bool cellOptions = program.is_used("--gsm-arfcn") || program.get<bool>("--gsm-pcs1900") ||
@@ -711,10 +706,6 @@ int main(int argc, char *argv[]) {
 #endif
 
 	spdlog::info("---------------------------------------------------");
-	for (const auto &[name, value] : qemuEnv) {
-		spdlog::info("{}{}={}", isWindows() ? "set " : "export ", name, value);
-		setEnvironmentVariable(name, value);
-	}
 	spdlog::info("{}", joinStrings(qemuArgs, " "));
 	spdlog::info("---------------------------------------------------");
 
