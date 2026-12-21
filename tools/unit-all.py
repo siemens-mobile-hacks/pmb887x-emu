@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -96,6 +97,21 @@ def load_config(unit_root):
     return {"tests": tests, "fullflashes": fullflashes, "unit_root": unit_root}
 
 
+def is_udp_port_open(endpoint):
+    host, _, port = endpoint.rpartition(":")
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as channel:
+        channel.settimeout(0.2)
+        channel.connect((host, int(port)))
+        try:
+            channel.send(b"\0")
+            channel.recv(1)
+        except ConnectionRefusedError:
+            return False
+        except TimeoutError:
+            pass
+    return True
+
+
 def select_jobs(config, test_names, device_names, timeout_override=None, wasm=None):
     tests = config["tests"]
     selected_tests = []
@@ -128,6 +144,13 @@ def select_jobs(config, test_names, device_names, timeout_override=None, wasm=No
         if "--bt-vhci" in test.get("emulator_args", []):
             if wasm or sys.platform != "linux" or not os.access("/dev/vhci", os.R_OK | os.W_OK):
                 skipped.append((name, "requires native Linux QEMU and read/write access to /dev/vhci"))
+                continue
+
+        emulator_args = test.get("emulator_args", [])
+        if "--gsm-trxmux" in emulator_args:
+            endpoint = emulator_args[emulator_args.index("--gsm-trxmux") + 1]
+            if not is_udp_port_open(endpoint):
+                skipped.append((name, f"requires the network from bts/ on {endpoint}"))
                 continue
 
         timeout = timeout_override or test.get("timeout", DEFAULT_TIMEOUT)

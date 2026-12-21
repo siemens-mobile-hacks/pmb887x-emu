@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parent.parent
 UNIT_ROOT = ROOT / "bsp" / "unit"
 QEMU_INSTALL_LOCK = ROOT / "build" / "qemu-install.lock"
 NODE_MODULES_LOCK = ROOT / "build" / "node-modules.lock"
-BT_VHCI_LOCK = ROOT / "build" / "bt-vhci.lock"
+BT_VHCI_LOCK = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "pmb887x-emu-bt-vhci.lock"
 AUDIO_COMMAND_PREFIX = b"# HOST-CMD: AUDIO_"
 AUDIO_PLAY_COMMAND_PREFIX = b"# HOST-CMD: AUDIO_PLAY "
 CHARGER_COMMAND_PREFIX = b"# HOST-CMD: DTR "
@@ -247,8 +247,8 @@ class EmulatorMonitor:
                     time.sleep(0.05)
             self.stream = channel.makefile("rwb")
         try:
-            if "QMP" not in json.loads(self.stream.readline()):
-                raise RuntimeError("expected QMP greeting")
+            while "QMP" not in json.loads(self.stream.readline()):
+                continue
             self.execute("qmp_capabilities")
         except Exception:
             self.stream.close()
@@ -511,6 +511,12 @@ def install_typescript_dependencies():
         return False
     TYPESCRIPT_INSTALL_MARKER.touch()
     return True
+
+
+def copy_sdcard(stack, launcher):
+    directory = stack.enter_context(tempfile.TemporaryDirectory(prefix="unit-sdcard-"))
+    image = launcher.index("--sdcard") + 1
+    launcher[image] = shutil.copy(ROOT / launcher[image], directory)
 
 
 class TestRun:
@@ -787,6 +793,10 @@ def main():
                 audio_options.append(f"in-path={audio_input.path}")
             if audio_options:
                 qemu.extend(["-audio", ",".join(audio_options)])
+            elif phones == 1 and "-audio" not in qemu:
+                qemu.extend(["-audio", "none"])
+            if "--sdcard" in defaults:
+                copy_sdcard(stack, launcher)
             if phones > 1:
                 status = run_phones(stack, args, ports, launcher, qemu, e2e_test, phones)
             elif e2e_test:
