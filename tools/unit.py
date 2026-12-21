@@ -271,7 +271,7 @@ class EmulatorMonitor:
         self.set_accessory("usb-cable" if connected else "none")
 
     def connect_cable(self):
-        if not self.execute("qom-get", path="/machine/peripheral/USB_PORT", property="port.device"):
+        if not self.execute("qom-get", path="/machine/peripheral/USB_PORT", property="port.DEVICE"):
             self.set_cable(True)
 
     def set_charger(self, connected):
