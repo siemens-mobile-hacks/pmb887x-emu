@@ -9,7 +9,7 @@ add_executable(
 	../src/utils/string.cpp
 )
 target_include_directories(unit-tests PRIVATE "${CMAKE_SOURCE_DIR}/src")
-target_compile_definitions(unit-tests PRIVATE BOARD_DIR="${CMAKE_SOURCE_DIR}/hwdb/lib/data/board")
+target_compile_definitions(unit-tests PRIVATE BOARD_DIR="${CMAKE_SOURCE_DIR}/hwdb/board")
 target_link_libraries(unit-tests PRIVATE Catch2::Catch2WithMain ptr89)
 target_compile_options(unit-tests PRIVATE -Wall -Wextra -Werror)
 

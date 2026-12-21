@@ -775,7 +775,7 @@ static std::string detectDevice(const std::string &fullflash) {
 static std::vector<std::filesystem::path> getBoardDirectories() {
 	auto exeDir = getExecutableDirectory();
 	return {
-		exeDir / "../hwdb/lib/data/board", // build
+		exeDir / "../hwdb/board", // build
 		exeDir / "../share/pmb887x-emu/boards", // installed
 		exeDir / "boards", // portable version
 	};

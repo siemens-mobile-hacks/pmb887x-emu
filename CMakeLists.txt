@@ -149,7 +149,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
 
 	# Copy boards
 	foreach(board_dir IN ITEMS "" "include/" "include/mixins/")
-		file(GLOB BOARDS_LIST "${CMAKE_SOURCE_DIR}/hwdb/lib/data/board/${board_dir}*.toml")
+		file(GLOB BOARDS_LIST "${CMAKE_SOURCE_DIR}/hwdb/board/${board_dir}*.toml")
 		foreach(board_file IN LISTS BOARDS_LIST)
 			add_custom_command(TARGET emu POST_BUILD
 				COMMAND ${CMAKE_COMMAND} -E copy_if_different "${board_file}" "${DIST_DIR}/boards/${board_dir}"
@@ -226,7 +226,7 @@ else()
 	endif()
 
 	install(
-		DIRECTORY ${CMAKE_SOURCE_DIR}/hwdb/lib/data/board/
+		DIRECTORY ${CMAKE_SOURCE_DIR}/hwdb/board/
 		DESTINATION share/pmb887x-emu/boards
 		FILES_MATCHING PATTERN "*.toml"
 	)

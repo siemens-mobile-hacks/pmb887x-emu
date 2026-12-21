@@ -32,7 +32,7 @@ pmb887x-emu -f KE970.bin
 
 ## Accessories
 
-Open the device TOML file in [hwdb/lib/data/board](../hwdb/lib/data/board/) and follow `extends` and `mixins` to the other settings.
+Open the device TOML file in [hwdb/board](../hwdb/board/) and follow `extends` and `mixins` to the other settings.
 `extends` names the one board to inherit from, usually a base board in `include/`.
 `mixins` lists parts from `include/mixins/` that a board adds, such as signal names or a battery circuit.
 Under `[peripheral.IO_CONNECTOR]`, `default` selects the startup accessory and the keys in `accessories` are valid [`--accessory` values](usage.md#accessories).
