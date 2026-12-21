@@ -48,7 +48,6 @@ A board may lack some of the channels below.
 | `GPRSCU` | GPRS ciphering |
 | `MMICIF` | Multimedia controller interface |
 | `DSP` | DSP interface |
-| `TCM` | Tightly coupled memory |
 | `UNKNOWN` | Accesses outside any module |
 
 **External devices**
