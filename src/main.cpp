@@ -2,7 +2,6 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
-#include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -11,6 +10,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "board_config.h"
@@ -46,7 +46,7 @@ struct SimOptions {
 
 static std::string getSimDevice(const SimOptions &sim);
 
-struct FlashBankOptions {
+struct FlashOptions {
 	std::string otp0;
 	std::string otp1;
 	std::string otp0File;
@@ -56,8 +56,6 @@ struct FlashBankOptions {
 
 static constexpr char DEFAULT_IMEI[] = "490154203237518";
 static constexpr char DEFAULT_ESN[] = "12345678";
-
-static constexpr size_t FLASH_BANK_COUNT = 4;
 
 int main(int argc, char *argv[]) {
 	TempFileCopy fullflashCopy;
@@ -88,54 +86,31 @@ int main(int argc, char *argv[]) {
 
 	program.add_group("OTP options");
 
-	program.add_argument("--flash-otp0", "--flash-0-otp0")
+	program.add_argument("--flash-otp0")
 		.help("NOR flash OTP0 data in HEX")
 		.nargs(1)
 		.default_value("");
 
-	program.add_argument("--flash-otp1", "--flash-0-otp1")
+	program.add_argument("--flash-otp1")
 		.help("NOR flash OTP1 data in HEX")
 		.nargs(1)
 		.default_value("");
 
-	program.add_argument("--flash-otp0-file", "--flash-0-otp0-file")
+	program.add_argument("--flash-otp0-file")
 		.help("Raw NOR flash OTP0 file")
 		.nargs(1)
 		.default_value("");
 
-	program.add_argument("--flash-otp1-file", "--flash-0-otp1-file")
+	program.add_argument("--flash-otp1-file")
 		.help("Raw NOR flash OTP1 file")
 		.nargs(1)
 		.default_value("");
 
-	program.add_argument("--flash-efa-file", "--flash-0-efa-file")
+	program.add_argument("--flash-efa-file")
 		.help("Raw NOR flash EFA file")
 		.nargs(1)
 		.default_value("");
 
-	for (size_t index = 1; index < FLASH_BANK_COUNT; index++) {
-		const auto prefix = "--flash-" + std::to_string(index) + "-";
-		program.add_argument(prefix + "otp0")
-			.help("NOR flash OTP0 data in HEX")
-			.nargs(1)
-			.default_value("");
-		program.add_argument(prefix + "otp1")
-			.help("NOR flash OTP1 data in HEX")
-			.nargs(1)
-			.default_value("");
-		program.add_argument(prefix + "otp0-file")
-			.help("Raw NOR flash OTP0 file")
-			.nargs(1)
-			.default_value("");
-		program.add_argument(prefix + "otp1-file")
-			.help("Raw NOR flash OTP1 file")
-			.nargs(1)
-			.default_value("");
-		program.add_argument(prefix + "efa-file")
-			.help("Raw NOR flash EFA file")
-			.nargs(1)
-			.default_value("");
-	}
 
 	program.add_argument("--siemens-esn")
 		.help("Siemens flash ESN (HEX)")
@@ -482,28 +457,17 @@ int main(int argc, char *argv[]) {
 	if (program.get<bool>("--memory-timing"))
 		qemuEnv["PMB887X_MEMORY_TIMING"] = "1";
 
-	bool hasOTP = false;
-	std::array<FlashBankOptions, FLASH_BANK_COUNT> flashOptions;
-	for (size_t index = 0; index < FLASH_BANK_COUNT; index++) {
-		const auto prefix = index == 0 ? "--flash-" : "--flash-" + std::to_string(index) + "-";
-		FlashBankOptions &opt = flashOptions[index];
-
-		opt.otp0 = program.get<std::string>(prefix + "otp0");
-		opt.otp1 = program.get<std::string>(prefix + "otp1");
-		opt.otp0File = program.get<std::string>(prefix + "otp0-file");
-		opt.otp1File = program.get<std::string>(prefix + "otp1-file");
-		opt.efaFile = program.get<std::string>(prefix + "efa-file");
-
-		if (!opt.otp0.empty() || !opt.otp1.empty())
-			hasOTP = true;
-		if (!opt.otp0File.empty() || !opt.otp1File.empty())
-			hasOTP = true;
-		if (!opt.efaFile.empty())
-			hasOTP = true;
-	}
+	FlashOptions flash0 = {
+		.otp0 = program.get<std::string>("--flash-otp0"),
+		.otp1 = program.get<std::string>("--flash-otp1"),
+		.otp0File = program.get<std::string>("--flash-otp0-file"),
+		.otp1File = program.get<std::string>("--flash-otp1-file"),
+		.efaFile = program.get<std::string>("--flash-efa-file"),
+	};
+	bool hasOTP = !flash0.otp0.empty() || !flash0.otp1.empty() || !flash0.otp0File.empty() ||
+		!flash0.otp1File.empty() || !flash0.efaFile.empty();
 
 	if (program.is_used("--siemens-esn") || program.is_used("--siemens-imei")) {
-		FlashBankOptions &flash0 = flashOptions[0];
 		try {
 			if (!siemensEsn.empty())
 				flash0.otp0 = SiemensFW::esnToOtp(siemensEsn);
@@ -517,7 +481,6 @@ int main(int argc, char *argv[]) {
 	}
 
 	if (platform == "siemens" && !hasOTP) {
-		FlashBankOptions &flash0 = flashOptions[0];
 		flash0.otp0 = SiemensFW::esnToOtp(DEFAULT_ESN);
 		flash0.otp1 = SiemensFW::imeiToOtp(DEFAULT_IMEI);
 
@@ -555,21 +518,6 @@ int main(int argc, char *argv[]) {
 				spdlog::warn("{}", err.what());
 			}
 		}
-	}
-
-	for (size_t index = 0; index < FLASH_BANK_COUNT; index++) {
-		const FlashBankOptions &options = flashOptions[index];
-		const auto prefix = "PMB887X_FLASH" + std::to_string(index) + "_";
-		if (!options.otp0.empty())
-			qemuEnv[prefix + "OTP0"] = options.otp0;
-		if (!options.otp1.empty())
-			qemuEnv[prefix + "OTP1"] = options.otp1;
-		if (!options.otp0File.empty())
-			qemuEnv[prefix + "OTP0_FILE"] = options.otp0File;
-		if (!options.otp1File.empty())
-			qemuEnv[prefix + "OTP1_FILE"] = options.otp1File;
-		if (!options.efaFile.empty())
-			qemuEnv[prefix + "EFA_FILE"] = options.efaFile;
 	}
 
 	if (program.get<bool>("--qemu-run-with-gdb")) {
@@ -621,6 +569,26 @@ int main(int argc, char *argv[]) {
 
 	if (program.get<bool>("--no-quirks"))
 		machine += ",quirks=off";
+	if (!fullflash.empty()) {
+		machine += ",fullflash=fullflash";
+		if (flash0.otp0File.empty())
+			flash0.otp0File = fullflash + ".cfi-otp0";
+		if (flash0.otp1File.empty())
+			flash0.otp1File = fullflash + ".cfi-otp1";
+		if (flash0.efaFile.empty())
+			flash0.efaFile = fullflash + ".cfi-efa";
+	}
+	const std::pair<std::string, std::string> flashProperties[] = {
+		{ "flash-otp0", flash0.otp0 },
+		{ "flash-otp1", flash0.otp1 },
+		{ "flash-otp0-file", flash0.otp0File },
+		{ "flash-otp1-file", flash0.otp1File },
+		{ "flash-efa-file", flash0.efaFile },
+	};
+	for (const auto &[name, value] : flashProperties) {
+		if (!value.empty())
+			machine += "," + name + "=" + value;
+	}
 	qemuArgs.emplace_back("-machine");
 	qemuArgs.emplace_back(machine);
 
@@ -630,15 +598,13 @@ int main(int argc, char *argv[]) {
 	}
 
 	if (!fullflash.empty()) {
-		if (rw) {
+		if (rw)
 			spdlog::warn("Write mode enabled! Your fullflash will be modified!");
-			qemuArgs.emplace_back("-drive");
-			qemuArgs.emplace_back("if=pflash,format=raw,file=" + fullflash);
-		} else {
-			qemuArgs.emplace_back("-drive");
-			qemuArgs.emplace_back("if=pflash,readonly=on,format=raw,file=" + fullflash);
-		}
+		qemuArgs.emplace_back("-blockdev");
+		qemuArgs.emplace_back("driver=raw,node-name=fullflash,file.driver=file,file.filename=" + fullflash +
+			(rw ? "" : ",read-only=on"));
 	}
+
 
 	if (auto sdcard = program.present("--sdcard")) {
 		std::string file = *sdcard;
