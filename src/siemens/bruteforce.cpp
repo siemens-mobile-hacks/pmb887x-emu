@@ -1,6 +1,7 @@
 #include "bruteforce.h"
 
 #include "crypto/md5.h"
+#include "siemens/calibration.h"
 #include "siemens/crypto.h"
 #include "siemens/eeprom.h"
 #include "siemens/fullflash.h"
@@ -46,6 +47,8 @@ static const char *getEsnRecoveryMethodName(EsnRecoveryMethod method) {
 			return "BKEY and SKEY";
 		case EsnRecoveryMethod::HASH:
 			return "HASH and SKEY";
+		case EsnRecoveryMethod::BLOCK_67:
+			return "EEPROM block 67";
 		case EsnRecoveryMethod::BLOCK_5008:
 			return "EEPROM block 5008 and IMEI";
 		case EsnRecoveryMethod::BLOCK_5121:
@@ -355,6 +358,16 @@ std::tuple<bool, uint32_t> recoverEsn(
 	auto result = recoverEsnFromBkeyOrHash(info, threadCount, progress);
 	if (std::get<0>(result))
 		return result;
+
+	auto calibrationEsn = getCalibrationEsn(eeprom);
+	if (calibrationEsn) {
+		spdlog::info("[otp] Using {}", getEsnRecoveryMethodName(EsnRecoveryMethod::BLOCK_67));
+		if (progress) {
+			progress(EsnRecoveryMethod::BLOCK_67, 0);
+			progress(EsnRecoveryMethod::BLOCK_67, 100);
+		}
+		return { true, *calibrationEsn };
+	}
 
 	if (info.imei.size() != 15)
 		return { false, 0 };

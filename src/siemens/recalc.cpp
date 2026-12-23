@@ -1,6 +1,7 @@
 #include "recalc.h"
 
 #include "crypto/md5.h"
+#include "siemens/calibration.h"
 #include "siemens/crypto.h"
 #include "siemens/eeprom.h"
 #include "siemens/fullflash.h"
@@ -241,6 +242,13 @@ std::optional<RecalcResult> recalculateFullflash(std::vector<uint8_t> &fullflash
 		} else {
 			spdlog::info("[recalc] EEPROM: block {} already matches", id);
 		}
+	}
+
+	auto calibrationEsn = getCalibrationEsn(eeprom);
+	if (calibrationEsn && *calibrationEsn != keys.esn) {
+		setCalibrationEsn(eeprom, keys.esn);
+		spdlog::info("[recalc] EEPROM: ESN in block 67 replaced");
+		result.changed = true;
 	}
 
 	if (!result.complete)

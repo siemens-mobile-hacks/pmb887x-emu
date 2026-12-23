@@ -10,6 +10,7 @@ target_include_directories(
 add_library(
 	siemensfw STATIC
 	bruteforce.cpp
+	calibration.cpp
 	crypto.cpp
 	eeprom.cpp
 	esn.cpp

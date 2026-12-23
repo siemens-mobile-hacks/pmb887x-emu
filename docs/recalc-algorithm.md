@@ -127,6 +127,7 @@ If a matched entry has an unexpected size it is reported and left alone.
 | LITE 52 | 0x122 | `BKEY (16)`, `VerDown (1)`, then a constant 145-byte tail starting `FF 01 00 00 01 03 00 01 00 01 00 54 00 55 00 80 00 D9 D9 F3 ...` and `FF` padding (see `BLOCK52_TAIL` in the source) | yes |
 | FULL 468 (5468) | 0x31 | `BKEY (16)`, `58`, `MD5(ESN u32)` (16), `MD5(IMEI ASCII)[0..8]`, `MD5(previous 0x29 bytes)[0..8]` | no (x85 only) |
 | LITE 320 | 0x10 | `BKEY` | no (x85 only) |
+| LITE 67 | 0x1F4 | only the ESN is replaced (see 7.5) | no |
 
 PapuaUtils refuses the result if any mandatory entry was not found. Entries whose current
 content already equals the generated one are reported as "does not require replacement".
@@ -221,6 +222,13 @@ for k in 0..5:
     out[8 + 8k .. 16 + 8k] = v
 ```
 
+### 7.5 Block 67 (ADC calibration)
+
+Bytes `0x0A..0x1A` are the flash ID: the ESN (u32) and 12 bytes of `FF`.
+S75 prototype firmware V30.3 and V30.4 compares the stored ESN with the one in the flash OTP and exits with `Uninitialized Calibration Block` when they differ.
+Release firmware leaves the flash ID blank, and the short 20-byte block of older firmware has none; neither is changed.
+PapuaUtils does not handle this block.
+
 ## 8. What the emulator does with it
 
 With `--siemens-recalc`, `pmb887x-emu` runs the algorithm with the defaults listed above.
@@ -233,3 +241,4 @@ The same relations run backwards: a fullflash stores the IMEI, the SKEY and BKEY
 unknown in section 2 is the ESN. By default the emulator brute forces those 32 bits against the stored
 BKEY (or against the bootcore HASH when BKEY is blank) and runs the fullflash unmodified with
 the ESN it finds.
+If neither value gives an ESN, it is read from block 67 when the flash ID is present; the slow search by blocks 8, 77, 121 and 123 is the last resort.

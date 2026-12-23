@@ -15,6 +15,7 @@ enum class EsnRecoveryMethod {
 	BLOCK_5468,
 	BKEY,
 	HASH,
+	BLOCK_67,
 	BLOCK_5008,
 	BLOCK_5121,
 	BLOCK_5123,

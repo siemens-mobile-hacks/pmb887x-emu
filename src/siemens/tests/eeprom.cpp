@@ -325,6 +325,30 @@ TEST_CASE("X85 keeps the last valid EIT entry for duplicate block IDs", "[eeprom
 	CHECK((eeprom.readBlock(1) == std::vector<uint8_t> { 0x22, 0xFF }));
 }
 
+static std::vector<uint8_t> makeCalibrationBlock(uint32_t esn) {
+	std::vector<uint8_t> block(0x1F4, 0xFF);
+	static const uint8_t HEADER[] = { 0x90, 0x01, 0x00, 0x00, 0x58, 0x00, 0x05, 0x00, 0xFF, 0x05 };
+	std::copy(std::begin(HEADER), std::end(HEADER), block.begin());
+	writeUInt32LE(&block[10], esn);
+	block[0x1C] = 0x02;
+	return block;
+}
+
+TEST_CASE("Recalculation replaces only a stored ESN in the calibration block", "[eeprom][recalc]") {
+	SiemensFW::Keys keys;
+	keys.imei = "123456789012345";
+	keys.esn = 0x12345678;
+
+	auto bound = makeRecalcFullflash({ { 67, makeCalibrationBlock(0x7AF4D147) } }, keys);
+	CHECK(SiemensFW::Eeprom(bound).readBlock(67) == makeCalibrationBlock(0x12345678));
+
+	auto unbound = makeRecalcFullflash({ { 67, makeCalibrationBlock(0xFFFFFFFF) } }, keys);
+	CHECK(SiemensFW::Eeprom(unbound).readBlock(67) == makeCalibrationBlock(0xFFFFFFFF));
+
+	auto oldFormat = makeRecalcFullflash({ { 67, std::vector<uint8_t>(20, 0x42) } }, keys);
+	CHECK(SiemensFW::Eeprom(oldFormat).readBlock(67) == std::vector<uint8_t>(20, 0x42));
+}
+
 TEST_CASE("ESN can be recovered from every supported security record", "[eeprom][recalc]") {
 	SiemensFW::Keys keys;
 	keys.imei = "123456789012345";
@@ -398,6 +422,15 @@ TEST_CASE("ESN can be recovered from every supported security record", "[eeprom]
 
 		REQUIRE(found);
 		CHECK(esn == keys.esn);
+	}
+
+	SECTION("block 67") {
+		auto eepromData = makeEeprom(TestEepromLayout::X65, { { 67, makeCalibrationBlock(0x7AF4D147) } });
+		SiemensFW::Eeprom eeprom(eepromData);
+		auto [found, esn] = SiemensFW::recoverEsn(eeprom, SiemensFW::FullflashInfo(), 1);
+
+		REQUIRE(found);
+		CHECK(esn == 0x7AF4D147);
 	}
 
 	SECTION("block 5121") {
