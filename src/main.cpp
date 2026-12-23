@@ -184,7 +184,7 @@ int main(int argc, char *argv[]) {
 		.help("SD card image, or a directory presented as a writable FAT16 card")
 		.nargs(1);
 	program.add_argument("--sdcard-type")
-		.help("Card in the slot: sd (SDSC, SDHC or SDXC by image size) or mmc")
+		.help("Card in the slot: sd or mmc, up to 2 GiB")
 		.choices("sd", "mmc")
 		.nargs(1);
 

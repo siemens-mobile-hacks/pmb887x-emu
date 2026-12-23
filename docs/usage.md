@@ -55,10 +55,8 @@ pmb887x-emu -f fullflash.bin --sdcard ./files
 pmb887x-emu -f fullflash.bin --sdcard card.img --sdcard-type mmc
 ```
 
-Use a power of two for the SD image size or a multiple of 256 KiB up to 1 GiB.
-SD images larger than 2 GiB use SDHC or SDXC.
-For MMC images up to 2 GiB, the CSD must encode the exact image size.
-Larger MMC images use 512-byte sectors.
+Use an image size that is a multiple of 256 KiB up to 1 GiB, or a multiple of 512 KiB up to 2 GiB.
+Larger cards (SDHC, SDXC, sector-addressed MMC) are not supported yet.
 
 ### Create a 1 GiB FAT16 image
 
