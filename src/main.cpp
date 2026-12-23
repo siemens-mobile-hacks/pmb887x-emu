@@ -187,6 +187,9 @@ int main(int argc, char *argv[]) {
 		.help("Card in the slot: sd (SDHC above 2 GiB) or mmc")
 		.choices("sd", "mmc")
 		.nargs(1);
+	program.add_argument("--sdcard-state")
+		.help("JSON file that keeps the card password and write protection between runs")
+		.nargs(1);
 
 	program.add_group("Startup options");
 
@@ -601,6 +604,10 @@ int main(int argc, char *argv[]) {
 	}
 
 
+	if (program.present("--sdcard-state") && !program.present("--sdcard")) {
+		spdlog::error("--sdcard-state can only be used with --sdcard");
+		return 1;
+	}
 	if (auto sdcard = program.present("--sdcard")) {
 		std::string file = *sdcard;
 		if (std::filesystem::is_directory(file))
@@ -610,6 +617,10 @@ int main(int argc, char *argv[]) {
 		if (auto type = program.present("--sdcard-type")) {
 			qemuArgs.emplace_back("-global");
 			qemuArgs.emplace_back("sd-slot.card-type=" + *type);
+		}
+		if (auto state = program.present("--sdcard-state")) {
+			qemuArgs.emplace_back("-global");
+			qemuArgs.emplace_back("sd-slot.state-file=" + std::filesystem::absolute(*state).string());
 		}
 	}
 

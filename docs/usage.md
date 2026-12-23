@@ -60,6 +60,32 @@ An SD image larger than 2 GiB becomes an SDHC card: use a multiple of 512 KiB up
 The firmware must support SDHC: the stock EL71, E71 and KE970 firmware does not.
 SDXC and MMC cards larger than 2 GiB are not supported yet.
 
+### Password and write protection
+
+The phone can set a card password and write protection.
+They are lost when the emulator exits, unless `--sdcard-state FILE` keeps them:
+
+```sh
+pmb887x-emu -f fullflash.bin --sdcard card.img --sdcard-state card.json
+```
+
+A missing file is created. It can also be edited while the emulator is stopped:
+
+```json
+{
+  "password": "706d6238383778",
+  "write_protect": { "temporary": false, "permanent": false, "groups": [] },
+  "copy": false,
+  "file_format": 0
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `password` | Up to 16 bytes in hex; empty means no password. A card with a password is locked at power-on. |
+| `write_protect` | Protection of the whole card, and numbers of protected 1 MiB groups; only `--sdcard-type mmc` cards have groups. |
+| `copy`, `file_format` | CSD fields COPY, FILE_FORMAT_GRP and FILE_FORMAT; they do not change how the card works. |
+
 ### Create a 1 GiB FAT16 image
 
 ```sh
