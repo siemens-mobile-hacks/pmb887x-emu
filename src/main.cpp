@@ -184,8 +184,8 @@ int main(int argc, char *argv[]) {
 		.help("SD card image, or a directory presented as a writable FAT16 card")
 		.nargs(1);
 	program.add_argument("--sdcard-type")
-		.help("Card in the slot: sd (SDHC above 2 GiB) or mmc")
-		.choices("sd", "mmc")
+		.help("Card in the slot: sd or mmc (kind by size), or a fixed kind: sdsc, sdhc, sdxc, mmc3, mmc4")
+		.choices("sd", "mmc", "sdsc", "sdhc", "sdxc", "mmc3", "mmc4")
 		.nargs(1);
 	program.add_argument("--sdcard-state")
 		.help("JSON file that keeps the card password and write protection between runs")

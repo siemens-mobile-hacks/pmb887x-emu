@@ -55,10 +55,15 @@ pmb887x-emu -f fullflash.bin --sdcard ./files
 pmb887x-emu -f fullflash.bin --sdcard card.img --sdcard-type mmc
 ```
 
-Use an image size that is a multiple of 256 KiB up to 1 GiB, or a multiple of 512 KiB up to 2 GiB.
-An SD image larger than 2 GiB becomes an SDHC card: use a multiple of 512 KiB up to 32 GiB.
-The firmware must support SDHC: the stock EL71, E71 and KE970 firmware does not.
-SDXC and MMC cards larger than 2 GiB are not supported yet.
+| `--sdcard-type` | Card |
+| --- | --- |
+| `sd` (default) | SDSC up to 2 GiB, SDHC up to 32 GiB, SDXC above |
+| `mmc` | MMC 3.x up to 2 GiB, MMC 4.x above |
+| `sdsc`, `sdhc`, `sdxc`, `mmc3`, `mmc4` | This kind of card; all of them also work with a directory |
+
+Use an image size that is a multiple of 256 KiB up to 1 GiB, or a multiple of 512 KiB above.
+The firmware must support SDHC and SDXC: the stock EL71, E71 and KE970 firmware does not.
+The stock C81 firmware does not detect MMC cards larger than 2 GiB.
 
 ### Password and write protection
 
@@ -83,7 +88,7 @@ A missing file is created. It can also be edited while the emulator is stopped:
 | Field | Meaning |
 | --- | --- |
 | `password` | Up to 16 bytes in hex; empty means no password. A card with a password is locked at power-on. |
-| `write_protect` | Protection of the whole card, and numbers of protected 1 MiB groups; only `--sdcard-type mmc` cards have groups. |
+| `write_protect` | Protection of the whole card, and numbers of protected groups: 1 MiB each on `mmc3`, 512 KiB on `mmc4`. SD cards have no groups. |
 | `copy`, `file_format` | CSD fields COPY, FILE_FORMAT_GRP and FILE_FORMAT; they do not change how the card works. |
 
 ### Create a 1 GiB FAT16 image
