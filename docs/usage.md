@@ -56,7 +56,9 @@ pmb887x-emu -f fullflash.bin --sdcard card.img --sdcard-type mmc
 ```
 
 Use an image size that is a multiple of 256 KiB up to 1 GiB, or a multiple of 512 KiB up to 2 GiB.
-Larger cards (SDHC, SDXC, sector-addressed MMC) are not supported yet.
+An SD image larger than 2 GiB becomes an SDHC card: use a multiple of 512 KiB up to 32 GiB.
+The firmware must support SDHC: the stock EL71, E71 and KE970 firmware does not.
+SDXC and MMC cards larger than 2 GiB are not supported yet.
 
 ### Create a 1 GiB FAT16 image
 
