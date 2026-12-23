@@ -30,6 +30,7 @@ struct FullflashInfo {
 	std::vector<uint8_t> bkey;
 	std::vector<uint8_t> skey;
 	std::vector<uint8_t> hash;
+	std::vector<uint8_t> securityBlocksMd5;
 };
 
 struct Otp {

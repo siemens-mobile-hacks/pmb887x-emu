@@ -74,8 +74,8 @@ Two values are replaced in block 0:
 | x65/x75, interface version 2.2 | 0x23C | 0x660 |
 | x65/x75, interface version 2.0 | 0x238 | 0x65C |
 
-If all 16 bytes at the HASH location are `FF`, the bootcore is "cleared" and recalculation
-is impossible.
+If all 16 bytes at the HASH location are `FF`, the bootcore is "cleared": it stays unchanged and only
+the EEPROM blocks are recalculated.
 
 ## 5. EEPROM structure
 

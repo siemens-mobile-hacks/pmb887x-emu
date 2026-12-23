@@ -185,21 +185,20 @@ std::optional<RecalcResult> recalculateFullflash(std::vector<uint8_t> &fullflash
 	size_t hashOffset = layout->hashOffset;
 	size_t imeiOffset = layout->imeiOffset;
 
-	if (isErasedData(&fullflash[hashOffset], 16)) {
-		spdlog::info("[recalc] BCORE is erased, recalculation is not needed");
-		return std::nullopt;
-	}
+	bool hasBootcoreIdentity = !isErasedData(&fullflash[hashOffset], 16);
+	if (!hasBootcoreIdentity)
+		spdlog::info("[recalc] BCORE HASH is erased, recalculating only EEPROM blocks");
 
 	RecalcResult result;
 	result.complete = true;
 
-	if (memcmp(&fullflash[hashOffset], hash.data(), 16) != 0) {
+	if (hasBootcoreIdentity && memcmp(&fullflash[hashOffset], hash.data(), 16) != 0) {
 		memcpy(&fullflash[hashOffset], hash.data(), 16);
 		spdlog::info("[recalc] BCORE: HASH replaced with {}", bytesToHex(hash.data(), 16));
 		result.changed = true;
 	}
 
-	if (memcmp(&fullflash[imeiOffset], keys.imei.data(), 15) != 0) {
+	if (hasBootcoreIdentity && memcmp(&fullflash[imeiOffset], keys.imei.data(), 15) != 0) {
 		memcpy(&fullflash[imeiOffset], keys.imei.data(), 15);
 		spdlog::info("[recalc] BCORE: IMEI replaced with {}", keys.imei);
 		result.changed = true;

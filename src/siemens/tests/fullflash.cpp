@@ -193,7 +193,7 @@ TEST_CASE("Siemens bootcore identity is recalculated without changing the source
 	CHECK(imei == "490154203237518");
 }
 
-TEST_CASE("Siemens OTP recovery is skipped when the bootcore hash is erased", "[fullflash][recover]") {
+TEST_CASE("Siemens OTP recovery is skipped when the fullflash has no security keys", "[fullflash][recover]") {
 	std::array<uint8_t, 16> hash;
 	hash.fill(0xFF);
 	auto fullflash = makeFullflash(3, 0, "SIEMENS", "CX75", "123456789012345", hash);
@@ -203,7 +203,40 @@ TEST_CASE("Siemens OTP recovery is skipped when the bootcore hash is erased", "[
 	CHECK_FALSE(SiemensFW::recoverOtp(path));
 }
 
-TEST_CASE("Siemens ESN cache stores full identity and is validated by HASH", "[fullflash][esn]") {
+TEST_CASE("Siemens keys are used from EEPROM when the bootcore hash is erased", "[fullflash][recover][recalc]") {
+	static const std::vector<uint8_t> DEFAULT_BKEY = { 0x20, 0x62, 0x67, 0x0E, 0x09, 0x53, 0x7A, 0x7F,
+		0xE0, 0x79, 0x46, 0x2A, 0x0E, 0xC9, 0x81, 0x68 };
+	static const size_t EELITE_OFFSET = 0x40000;
+	std::array<uint8_t, 16> hash;
+	hash.fill(0xFF);
+	auto fullflash = makeFullflash(2, 2, "SIEMENS", "CX75", "490154203237518", hash);
+	fullflash.resize(0xA0000, 0xFF);
+
+	auto eelite = makeX65EelitePartition(320, DEFAULT_BKEY);
+	std::copy(eelite.begin(), eelite.end(), fullflash.begin() + EELITE_OFFSET);
+	TempFileCopy file;
+	auto path = file.create(fullflash);
+	auto otp = SiemensFW::recoverOtp(path);
+	std::filesystem::remove(path + ".esn");
+	REQUIRE(otp);
+	CHECK(otp->otp0 == "4AB3C31100000000");
+	CHECK(otp->otp1 == "94104502237315FF");
+
+	eelite = makeX65EelitePartition(320, std::vector<uint8_t>(16, 0x11));
+	std::copy(eelite.begin(), eelite.end(), fullflash.begin() + EELITE_OFFSET);
+	auto bootcore = std::vector<uint8_t>(fullflash.begin(), fullflash.begin() + EELITE_OFFSET);
+	SiemensFW::Keys keys;
+	keys.imei = "490154203237518";
+	keys.esn = 0x12345678;
+	keys.skey = 12345678;
+	auto result = SiemensFW::recalculateFullflash(fullflash, keys);
+	REQUIRE(result);
+	CHECK(result->changed);
+	CHECK(SiemensFW::Eeprom(fullflash).readBlock(320) == DEFAULT_BKEY);
+	CHECK(std::equal(bootcore.begin(), bootcore.end(), fullflash.begin()));
+}
+
+TEST_CASE("Siemens ESN cache stores full identity and is validated by HASH or security blocks", "[fullflash][esn]") {
 	auto fullflash = (std::filesystem::temp_directory_path() / "pmb887x-emu-esn-cache-test.bin").string();
 	std::filesystem::remove(fullflash + ".esn");
 	SiemensFW::FullflashInfo info;
@@ -213,6 +246,8 @@ TEST_CASE("Siemens ESN cache stores full identity and is validated by HASH", "[f
 	info.bkey = { 0x89, 0xAB, 0xCD, 0xEF, 0x01, 0x23, 0x45, 0x67,
 		0x98, 0xBA, 0xDC, 0xFE, 0x10, 0x32, 0x54, 0x76 };
 	info.skey = { 0x10, 0x32, 0x54, 0x76 };
+	info.securityBlocksMd5 = { 0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+		0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF };
 	SiemensFW::writeEsnCache(fullflash, info, 0x12345678);
 	CHECK_THROWS_AS(SiemensFW::writeEsnCache(fullflash, info, 0x12345678), std::runtime_error);
 
@@ -224,10 +259,17 @@ TEST_CASE("Siemens ESN cache stores full identity and is validated by HASH", "[f
 	CHECK(cache["SKEY"].value_or(std::string()) == "10325476");
 
 	uint32_t esn = 0;
-	REQUIRE(SiemensFW::readEsnCache(fullflash, info.hash, esn));
+	REQUIRE(SiemensFW::readEsnCache(fullflash, info, esn));
 	CHECK(esn == 0x12345678);
 	info.hash[0] ^= 0xFF;
-	CHECK_FALSE(SiemensFW::readEsnCache(fullflash, info.hash, esn));
+	CHECK_FALSE(SiemensFW::readEsnCache(fullflash, info, esn));
+
+	info.hash.clear();
+	esn = 0;
+	REQUIRE(SiemensFW::readEsnCache(fullflash, info, esn));
+	CHECK(esn == 0x12345678);
+	info.securityBlocksMd5[0] ^= 0xFF;
+	CHECK_FALSE(SiemensFW::readEsnCache(fullflash, info, esn));
 
 	std::filesystem::remove(fullflash + ".esn");
 }

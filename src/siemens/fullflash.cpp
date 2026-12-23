@@ -242,6 +242,20 @@ std::optional<FullflashInfo> getFullflashInfo(const Eeprom &eeprom, const std::v
 		break;
 	}
 
+	std::vector<uint8_t> securityBlocks;
+	for (uint32_t id : { 5008, 5077, 5121, 5123, 5468 }) {
+		if (!eeprom.hasBlock(id))
+			continue;
+
+		block = eeprom.readBlock(id);
+		if (!isErasedData(block.data(), block.size()))
+			securityBlocks.insert(securityBlocks.end(), block.begin(), block.end());
+	}
+	if (!securityBlocks.empty()) {
+		auto securityBlocksMd5 = md5(securityBlocks.data(), securityBlocks.size());
+		info.securityBlocksMd5.assign(securityBlocksMd5.begin(), securityBlocksMd5.end());
+	}
+
 	info.device = buildDeviceName(info.model);
 	info.bootcoreVersion = bootcore->version;
 	return info;
@@ -254,16 +268,19 @@ static std::vector<uint8_t> readFullflash(const std::string &path) {
 	return data;
 }
 
-static Identity recoverIdentity(const std::string &path, std::vector<uint8_t> &data) {
+static std::optional<Identity> recoverIdentity(const std::string &path, std::vector<uint8_t> &data) {
 	Eeprom eeprom(data);
 	auto info = getFullflashInfo(eeprom, data);
 	if (!info)
 		throw std::runtime_error("Can't recover ESN: unknown fullflash");
 
-	bool canUseCache = !info->hash.empty();
+	if (info->hash.empty() && info->securityBlocksMd5.empty()) {
+		spdlog::info("[otp] Fullflash has no security keys, ESN recovery is not needed");
+		return std::nullopt;
+	}
 
 	uint32_t esn = 0;
-	if (canUseCache && readEsnCache(path, info->hash, esn)) {
+	if (readEsnCache(path, *info, esn)) {
 		spdlog::info("[otp] Using cached ESN {}", esnToHex(esn));
 		return Identity { esnToHex(esn), info->imei };
 	}
@@ -275,12 +292,10 @@ static Identity recoverIdentity(const std::string &path, std::vector<uint8_t> &d
 
 	auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started);
 	spdlog::info("[otp] Recovered ESN {} for IMEI {} in {} s", esnToHex(recoveredEsn), info->imei, elapsed.count());
-	if (canUseCache) {
-		try {
-			writeEsnCache(path, *info, recoveredEsn);
-		} catch (const std::exception &error) {
-			spdlog::warn("{}", error.what());
-		}
+	try {
+		writeEsnCache(path, *info, recoveredEsn);
+	} catch (const std::exception &error) {
+		spdlog::warn("{}", error.what());
 	}
 	return Identity { esnToHex(recoveredEsn), info->imei };
 }
@@ -290,13 +305,13 @@ std::optional<Otp> recoverOtp(const std::string &path) {
 	auto bootcore = getBootcoreLayout(data);
 	if (!bootcore)
 		throw std::runtime_error("Can't recover OTP: unknown bootcore");
-	if (isErasedData(&data[bootcore->hashOffset], 16)) {
-		spdlog::info("[otp] BCORE HASH is erased, recovery is not needed");
-		return std::nullopt;
-	}
+	if (isErasedData(&data[bootcore->hashOffset], 16))
+		spdlog::info("[otp] BCORE HASH is erased, using EEPROM keys");
 
 	auto identity = recoverIdentity(path, data);
-	return Otp { esnToOtp(identity.esn), imeiToOtp(identity.imei) };
+	if (!identity)
+		return std::nullopt;
+	return Otp { esnToOtp(identity->esn), imeiToOtp(identity->imei) };
 }
 
 }

@@ -36,6 +36,28 @@ static CipherKeyBatch buildCipherKeyBatch(const std::array<uint8_t, 64> &key, si
 	return keys;
 }
 
+static const char *getEsnRecoveryMethodName(EsnRecoveryMethod method) {
+	switch (method) {
+		case EsnRecoveryMethod::KNOWN_HASH:
+			return "known HASH";
+		case EsnRecoveryMethod::BLOCK_5468:
+			return "EEPROM block 5468";
+		case EsnRecoveryMethod::BKEY:
+			return "BKEY and SKEY";
+		case EsnRecoveryMethod::HASH:
+			return "HASH and SKEY";
+		case EsnRecoveryMethod::BLOCK_5008:
+			return "EEPROM block 5008 and IMEI";
+		case EsnRecoveryMethod::BLOCK_5121:
+			return "EEPROM block 5121, SKEY and IMEI";
+		case EsnRecoveryMethod::BLOCK_5123:
+			return "EEPROM block 5123, SKEY and IMEI";
+		case EsnRecoveryMethod::BLOCK_5077:
+			return "EEPROM block 5077 and IMEI";
+	}
+	return "unknown method";
+}
+
 template<typename Match>
 static std::tuple<bool, uint32_t> bruteForceEsn(
 	size_t threadCount,
@@ -46,6 +68,7 @@ static std::tuple<bool, uint32_t> bruteForceEsn(
 ) {
 	if (threadCount == 0)
 		threadCount = std::max<size_t>(1, std::thread::hardware_concurrency());
+	spdlog::info("[otp] Searching ESN by {}", getEsnRecoveryMethodName(method));
 	if (progress)
 		progress(method, 0);
 
@@ -100,8 +123,10 @@ static std::tuple<bool, uint32_t> bruteForceEsn(
 	if (progress && reportedPercent < 100)
 		progress(method, 100);
 
-	if (!found.load(std::memory_order_acquire))
+	if (!found.load(std::memory_order_acquire)) {
+		spdlog::info("[otp] ESN not found by {}", getEsnRecoveryMethodName(method));
 		return { false, 0 };
+	}
 	return { true, result.load(std::memory_order_relaxed) };
 }
 
@@ -310,6 +335,7 @@ std::tuple<bool, uint32_t> recoverEsn(
 	bool hasKnownHash = info.hash.size() == RECALCULATED_HASH.size() &&
 		std::equal(info.hash.begin(), info.hash.end(), RECALCULATED_HASH.begin());
 	if (hasKnownHash) {
+		spdlog::info("[otp] Using {}", getEsnRecoveryMethodName(EsnRecoveryMethod::KNOWN_HASH));
 		if (progress) {
 			progress(EsnRecoveryMethod::KNOWN_HASH, 0);
 			progress(EsnRecoveryMethod::KNOWN_HASH, 100);

@@ -21,17 +21,19 @@ std::string esnToHex(uint32_t esn) {
 	return result;
 }
 
-bool readEsnCache(const std::string &fullflash, const std::vector<uint8_t> &hash, uint32_t &esn) {
-	if (hash.size() != 16)
+bool readEsnCache(const std::string &fullflash, const FullflashInfo &info, uint32_t &esn) {
+	const char *identityKey = info.hash.empty() ? "SECURITY_BLOCKS_MD5" : "HASH";
+	const auto &identity = info.hash.empty() ? info.securityBlocksMd5 : info.hash;
+	if (identity.size() != 16)
 		return false;
 
 	try {
 		auto cache = toml::parse_file(fullflash + ".esn");
-		auto cachedHash = cache["HASH"].value<std::string>();
+		auto cachedIdentity = cache[identityKey].value<std::string>();
 		auto value = cache["ESN"].value<std::string>();
-		if (!cachedHash || !value)
+		if (!cachedIdentity || !value)
 			return false;
-		if (*cachedHash != bytesToHex(hash.data(), hash.size()))
+		if (*cachedIdentity != bytesToHex(identity.data(), identity.size()))
 			return false;
 		if (value->size() != 8)
 			return false;
@@ -60,6 +62,7 @@ void writeEsnCache(const std::string &fullflash, const FullflashInfo &info, uint
 		{ "HASH", bytesToHex(info.hash.data(), info.hash.size()) },
 		{ "BKEY", bytesToHex(info.bkey.data(), info.bkey.size()) },
 		{ "SKEY", bytesToHex(info.skey.data(), info.skey.size()) },
+		{ "SECURITY_BLOCKS_MD5", bytesToHex(info.securityBlocksMd5.data(), info.securityBlocksMd5.size()) },
 	};
 
 	output << toml::toml_formatter { cache, toml::format_flags::terse_key_value_pairs } << '\n';

@@ -12,7 +12,8 @@ pmb887x-emu --device siemens-s75 --fullflash S75.bin
 
 The recovered ESN is cached in `S75.bin.esn`, so the 32-bit search only runs once while the
 fullflash identity remains unchanged. The file is TOML and stores `ESN`, `IMEI`, `HASH`, `BKEY`,
-and `SKEY`; the cached ESN is used only when `HASH` matches the current fullflash.
+`SKEY`, and `SECURITY_BLOCKS_MD5`; the cached ESN is used only when `HASH` matches the current fullflash.
+A fullflash without HASH and BKEY is matched by `SECURITY_BLOCKS_MD5`, the MD5 of its EEPROM security blocks.
 
 Related options:
 
@@ -22,7 +23,8 @@ Related options:
   identity is assumed to match the fullflash.
 - Recovery and recalculation are also skipped when the BCORE HASH is
   `54F80AC12ACD94B2F5CFFB9BF7E4D493`, produced by the default ESN and SKEY.
-- ESN recovery is skipped when the BCORE HASH is erased.
+- When the BCORE HASH is erased, recovery uses the EEPROM security blocks, and `--siemens-recalc` rewrites
+  only the EEPROM blocks. Recovery is skipped when the EEPROM has no keys either.
 - With `--siemens-recalc --rw`, the recalculated data replaces the fullflash file. Without `--rw`,
   QEMU receives an in-memory recalculated copy.
 
