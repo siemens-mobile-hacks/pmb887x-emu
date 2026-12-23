@@ -522,7 +522,7 @@ int main(int argc, char *argv[]) {
 	auto clockArguments = getQemuClockArguments(program.present("--qemu-accel"), program.present("--qemu-icount"));
 	qemuArgs.insert(qemuArgs.end(), clockArguments.begin(), clockArguments.end());
 
-	std::string machine = "pmb887x,board=" + boardConfig + ",startup=" + startup;
+	std::string machine = "generic-board,board=" + boardConfig + ",startup=" + startup;
 	if (program.get<bool>("--qemu-stop-on-exception"))
 		machine += ",stop-on-exception=on";
 	if (program.get<bool>("--wait-for-serial"))
