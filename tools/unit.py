@@ -628,7 +628,7 @@ class TestRun:
                 output.join()
 
     def run_unit(self, unit_root, binary):
-        command = [BSP_ROOT / "boot.sh", binary, "--device", self.uart.test_path]
+        command = [unit_root.parent / "boot.sh", binary, "--device", self.uart.test_path]
         with self.test_process(command, unit_root) as test:
             if self.usb_serial:
                 path = wait_usb_serial(self.emulator, self.usb_port, self.deadline, True, test=test)
@@ -712,7 +712,7 @@ def main():
     parser.add_argument("-u", "--unit", required=True, help="[unit/]NAME for a BSP unit test, e2e/NAME for an e2e test")
     parser.add_argument("-t", "--timeout", type=int, default=120, help="test timeout in seconds (default: 120)")
     parser.add_argument("--no-build", action="store_true", help="do not build QEMU")
-    parser.add_argument("--unit-root", type=Path, default=UNIT_ROOT, help="directory with the ARM test CMake project")
+    parser.add_argument("--unit-root", type=Path, default=UNIT_ROOT, help="directory with the ARM test CMake project; boot.sh in its parent loads the tests")
     parser.add_argument("--no-bsp-build", action="store_true", help="do not build the BSP unit test")
     parser.add_argument(
         "--audio-capture", action="store_true", help="record QEMU audio and check it against the AUDIO host commands"
