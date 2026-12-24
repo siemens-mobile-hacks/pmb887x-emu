@@ -233,6 +233,7 @@ CONFIGURE_OPTIONS=(
 	-Doptimization=$OPT
 	--disable-qom-cast-debug
 	--enable-trace-backends=nop
+	--enable-hmp
 	--enable-pixman
 	--enable-slirp
 	--enable-tcg

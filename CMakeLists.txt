@@ -99,6 +99,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
 		-Dbuildtype=release
 		--disable-qom-cast-debug
 		--enable-trace-backends=nop
+		--enable-hmp
 		--enable-gtk
 		--enable-pixman
 		--enable-png
@@ -182,6 +183,7 @@ else()
 		-Dbuildtype=release
 		--disable-qom-cast-debug
 		--enable-trace-backends=nop
+		--enable-hmp
 		--enable-lto
 		--enable-gettext
 		--enable-iconv
