@@ -115,6 +115,8 @@ pmb887x-emu -f fullflash.bin --sdcard card.img
 | Push-to-talk | `F7` |
 | Camera | `F8` |
 | Browser | `F9` |
+| Application (menu) | `F10` or `Menu` |
+| Shift | `F11` |
 | Volume up | Numpad `+` |
 | Volume down | Numpad `-` |
 | `C` | Backspace |
