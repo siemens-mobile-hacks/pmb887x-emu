@@ -26,6 +26,13 @@ static std::string usbIpHost(const std::string &id, const std::string &address, 
 	return "usb-slave-usbip,id=" + id + ",listen=" + listen + (autoAttach ? ",auto-attach=on" : "");
 }
 
+/* An unnamed port is the first -serial slot, which the machine gives to the first UART of the SoC. */
+static const std::string CONSOLE_PORT = "console";
+
+static const std::set<std::string> KNOWN_SERIAL_PORTS = {
+	"USART0", "USART1", "USIF", "UART1", "UART2", "UART3", "USB",
+};
+
 std::vector<std::string> getQemuSerialArguments(
 	const std::vector<std::string> &serial,
 	bool usartd,
@@ -44,9 +51,9 @@ std::vector<std::string> getQemuSerialArguments(
 	for (const auto &spec : serial) {
 		auto separator = spec.find_first_of("=,:/\\");
 		bool named = separator != std::string::npos && spec[separator] == '=';
-		auto port = named ? spec.substr(0, separator) : "USART0";
+		auto port = named ? spec.substr(0, separator) : CONSOLE_PORT;
 		auto backend = named ? spec.substr(separator + 1) : spec;
-		if (port != "USART0" && port != "USART1" && port != "USIF" && port != "USB")
+		if (named && !KNOWN_SERIAL_PORTS.contains(port))
 			throw std::invalid_argument("Unknown --serial port: " + port);
 		if (backend.empty())
 			throw std::invalid_argument("Missing --serial backend for " + port);
@@ -75,10 +82,15 @@ std::vector<std::string> getQemuSerialArguments(
 			throw std::invalid_argument("Unsupported --serial backend for " + port + ": " + backend);
 		}
 		arguments.insert(arguments.end(), { "-chardev", chardev });
-		if (port == "USART0")
+		if (!named) {
+			arguments.insert(arguments.end(), { "-serial", "chardev:" + port });
+		} else if (port == "USART0") {
 			arguments.insert(arguments.end(), { "-serial", "none" });
+		}
 	}
 
+	if (ports.contains(CONSOLE_PORT) && ports.contains("USART0"))
+		throw std::invalid_argument("--serial without PORT= and USART0 both take the first serial slot");
 	if (usbIp)
 		arguments.insert(arguments.end(), { "-object", usbIpHost("usb-host", *usbIp, usbAutoAttach) });
 	if (usbIp || ports.contains("USB"))

@@ -19,11 +19,12 @@ TEST_CASE("QEMU clock arguments with icount drop vCPU timers") {
 	CHECK(getQemuClockArguments(std::nullopt, "shift=3,sleep=off") == expected);
 }
 
-TEST_CASE("QEMU UART arguments preserve positional slots after a named port") {
+TEST_CASE("QEMU UART arguments give an unnamed port the first serial slot") {
 	using Args = std::vector<std::string>;
 	CHECK(getQemuSerialArguments({ "/dev/a,b" }, false) ==
-		Args{ "-chardev", "serial,id=USART0,path=/dev/a,,b", "-serial", "none" });
-	CHECK(getQemuSerialArguments({ "stdio" }, false) == Args{ "-chardev", "stdio,id=USART0", "-serial", "none" });
+		Args{ "-chardev", "serial,id=console,path=/dev/a,,b", "-serial", "chardev:console" });
+	CHECK(getQemuSerialArguments({ "stdio" }, false) ==
+		Args{ "-chardev", "stdio,id=console", "-serial", "chardev:console" });
 	CHECK(getQemuSerialArguments({ "chardev:debug" }, false) == Args{ "-serial", "chardev:debug" });
 }
 
@@ -41,9 +42,11 @@ TEST_CASE("QEMU UART arguments bind each named port independently of order") {
 	CHECK(getQemuSerialArguments({ "USIF=/dev/a=b,c", "USART1=pty", "stdio" }, false) == Args{
 		"-chardev", "serial,id=USIF,path=/dev/a=b,,c",
 		"-chardev", "pty,id=USART1",
-		"-chardev", "stdio,id=USART0", "-serial", "none"
+		"-chardev", "stdio,id=console", "-serial", "chardev:console"
 	});
-	CHECK(getQemuSerialArguments({ "USART0=COM4" }, false) == getQemuSerialArguments({ "COM4" }, false));
+	CHECK(getQemuSerialArguments({ "USART0=COM4" }, false) ==
+		Args{ "-chardev", "serial,id=USART0,path=COM4", "-serial", "none" });
+	CHECK(getQemuSerialArguments({ "UART2=pty" }, false) == Args{ "-chardev", "pty,id=UART2" });
 	CHECK(getQemuSerialArguments({ "USART1=null" }, false) == Args{ "-chardev", "null,id=USART1" });
 	CHECK(getQemuSerialArguments({ "tcp:localhost:1234,server=on" }, false) ==
 		Args{ "-serial", "tcp:localhost:1234,server=on" });
@@ -52,7 +55,9 @@ TEST_CASE("QEMU UART arguments bind each named port independently of order") {
 TEST_CASE("QEMU UART arguments reject invalid or duplicate assignments") {
 	CHECK_THROWS_AS(getQemuSerialArguments({ "USART2=pty" }, false), std::invalid_argument);
 	CHECK_THROWS_AS(getQemuSerialArguments({ "USIF=" }, false), std::invalid_argument);
+	CHECK_THROWS_AS(getQemuSerialArguments({ "stdio", "null" }, false), std::invalid_argument);
 	CHECK_THROWS_AS(getQemuSerialArguments({ "stdio", "USART0=null" }, false), std::invalid_argument);
+	CHECK_THROWS_AS(getQemuSerialArguments({ "stdio" }, true), std::invalid_argument);
 	CHECK_THROWS_AS(getQemuSerialArguments({ "USIF=pty", "USIF=null" }, false), std::invalid_argument);
 	CHECK_THROWS_AS(getQemuSerialArguments({ "USART0=pty" }, true), std::invalid_argument);
 }
@@ -62,7 +67,7 @@ TEST_CASE("QEMU serial arguments keep USB independent of UART slots") {
 	CHECK(getQemuSerialArguments({ "USB=tcp:localhost:1234,server=on", "stdio" }, false) == Args{
 		"-object", "usb-slave-virtual,id=usb-host",
 		"-object", "usb-virtual-serial,id=usb-serial,host=usb-host,path=tcp:localhost:1234,,server=on",
-		"-chardev", "stdio,id=USART0", "-serial", "none",
+		"-chardev", "stdio,id=console", "-serial", "chardev:console",
 		"-global", "usb-slave-port.host=usb-host"
 	});
 	CHECK(getQemuSerialArguments({ "USART1=pty" }, false, "127.0.0.1:3240", true) == Args{
