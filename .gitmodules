@@ -28,3 +28,6 @@
 [submodule "egold-bsp"]
 	path = egold-bsp
 	url = https://github.com/siemens-mobile-hacks/egold-dev
+[submodule "omap-bsp"]
+	path = omap-bsp
+	url = https://github.com/siemens-mobile-hacks/omap310-dev
