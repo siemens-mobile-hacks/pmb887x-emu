@@ -174,7 +174,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
 else()
 	SET(QEMU_CONFIGURE_OPTIONS
 		--prefix=${CMAKE_BINARY_DIR}/qemu-install
-		--target-list=arm-softmmu
+		--target-list=arm-softmmu,c166-softmmu
 		--disable-werror
 		--disable-docs
 		--disable-install-blobs
