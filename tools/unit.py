@@ -34,6 +34,7 @@ AUDIO_COMMAND_PREFIX = b"# HOST-CMD: AUDIO_"
 AUDIO_PLAY_COMMAND_PREFIX = b"# HOST-CMD: AUDIO_PLAY "
 CHARGER_COMMAND_PREFIX = b"# HOST-CMD: DTR "
 ACCESSORY_COMMAND_PREFIX = b"HOST-CMD: ACCESSORY "
+UNIT_ACCESSORY_COMMAND_PREFIX = b"# " + ACCESSORY_COMMAND_PREFIX
 AUDIO_CAPTURE_RATE_HZ = 48000
 AUDIO_INPUT_RATE_HZ = 16000
 PHONE_AUDIO_RATE_HZ = 8000
@@ -324,6 +325,8 @@ def forward_test_output(source, result, monitor=None, audio_input=None):
                 result["audio_commands"].append(line[len(AUDIO_COMMAND_PREFIX):].decode().strip())
             if monitor and line.startswith(CHARGER_COMMAND_PREFIX):
                 monitor.set_charger(line[len(CHARGER_COMMAND_PREFIX):].strip() == b"1")
+            if monitor and line.startswith(UNIT_ACCESSORY_COMMAND_PREFIX):
+                monitor.set_accessory(line[len(UNIT_ACCESSORY_COMMAND_PREFIX):].decode().strip())
 
 
 def forward_e2e_output(source, monitor):
