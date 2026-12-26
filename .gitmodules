@@ -25,3 +25,6 @@
 [submodule "hwdb"]
 	path = hwdb
 	url = https://github.com/siemens-mobile-hacks/hwdb
+[submodule "egold-bsp"]
+	path = egold-bsp
+	url = https://github.com/siemens-mobile-hacks/egold-sdk
