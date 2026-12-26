@@ -31,3 +31,6 @@
 [submodule "omap-bsp"]
 	path = omap-bsp
 	url = https://github.com/siemens-mobile-hacks/omap310-dev
+[submodule "msm-bsp"]
+	path = msm-bsp
+	url = https://github.com/siemens-mobile-hacks/msm-dev
