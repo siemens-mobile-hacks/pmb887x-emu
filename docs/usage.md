@@ -486,6 +486,7 @@ pmb887x-emu -f fullflash.bin --gsm-trxmux 127.0.0.1:5750 --sim-imsi 001010000001
 ```
 
 - Each emulator needs its own `--sim-imsi`.
+- `--gsm-trxmux-cells N`: the phone joins N cells of the multiplexer at once and chooses between them; the multiplexer then has N cells fewer for other phones.
 - Operator profiles work as is.
 - A phone without settings gets them by SMS.
 
@@ -495,3 +496,8 @@ More in [bts/README.md](../bts/README.md).
 
 - `--gsm-osmotrx HOST:PORT`: TRX for an external `osmo-bts-trx`, one phone only.
 - `--gsm-off`: no network.
+- `--gsm-roaming PLMN[:ARFCN]`: add a cell of another operator next to the network, ARFCN 600 by default, for network search and manual operator selection. It rejects every registration with cause 11 (PLMN not allowed), so the phone puts it on the forbidden list of the SIM. Repeat the option for more operators.
+
+```sh
+pmb887x-emu -f fullflash.bin --gsm-roaming 00102 --gsm-roaming 00103:610
+```

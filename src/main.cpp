@@ -55,6 +55,14 @@ struct FlashOptions {
 
 static constexpr char DEFAULT_IMEI[] = "490154203237518";
 static constexpr char DEFAULT_ESN[] = "12345678";
+static constexpr unsigned GSM_CELLS_MAX = 8;
+static constexpr char GSM_ROAMING_ARFCN[] = "600";
+static constexpr char GSM_BUILTIN_ARFCN[] = "512";
+static constexpr size_t GSM_ARFCN_DIGITS_MAX = 4;
+
+static bool isDigits(const std::string &text) {
+	return !text.empty() && std::all_of(text.begin(), text.end(), [](char c) { return c >= '0' && c <= '9'; });
+}
 
 int main(int argc, char *argv[]) {
 	TempFileCopy fullflashCopy;
@@ -233,6 +241,14 @@ int main(int argc, char *argv[]) {
 		.implicit_value(true);
 	program.add_argument("--gsm-gsmtap")
 		.help("Send the built-in cell's air traffic as GSMTAP to HOST, UDP port 4729")
+		.nargs(1);
+	program.add_argument("--gsm-trxmux-cells")
+		.help("Join N cells of the TRX multiplexer at once (default 1)")
+		.scan<'u', unsigned>()
+		.nargs(1);
+	program.add_argument("--gsm-roaming")
+		.help("Add a cell of another operator that rejects the SIM: PLMN[:ARFCN], ARFCN 600 by default")
+		.append()
 		.nargs(1);
 
 	program.add_group("Serial options");
@@ -538,6 +554,17 @@ int main(int argc, char *argv[]) {
 		return 1;
 	}
 	bool trxmux = program.is_used("--gsm-trxmux");
+	if (program.is_used("--gsm-trxmux-cells") && !trxmux) {
+		spdlog::error("--gsm-trxmux-cells applies only to --gsm-trxmux");
+		return 1;
+	}
+	auto roamingCells = program.get<std::vector<std::string>>("--gsm-roaming");
+	if (!roamingCells.empty() && program.get<bool>("--gsm-off")) {
+		spdlog::error("--gsm-roaming needs a network");
+		return 1;
+	}
+	std::vector<std::string> gsmNetworks;
+	std::vector<unsigned long> takenArfcns;
 	auto endpoint = program.present(trxmux ? "--gsm-trxmux" : "--gsm-osmotrx");
 	if (endpoint) {
 		size_t colon = endpoint->rfind(':');
@@ -546,23 +573,68 @@ int main(int argc, char *argv[]) {
 			return 1;
 		}
 		std::string portProperty = trxmux ? "mux-port" : "base-port";
-		qemuArgs.emplace_back("-object");
-		qemuArgs.emplace_back("gsm-osmotrx,id=gsm0,address=" + endpoint->substr(0, colon) + "," + portProperty + "=" +
-			endpoint->substr(colon + 1));
-		machine += ",gsm-network=gsm0";
+		unsigned cells = trxmux ? program.present<unsigned>("--gsm-trxmux-cells").value_or(1) : 1;
+		if (cells < 1 || cells > GSM_CELLS_MAX) {
+			spdlog::error("--gsm-trxmux-cells expects 1 to {}", GSM_CELLS_MAX);
+			return 1;
+		}
+		for (unsigned i = 0; i < cells; i++) {
+			std::string id = "gsm" + std::to_string(gsmNetworks.size());
+			qemuArgs.emplace_back("-object");
+			qemuArgs.emplace_back("gsm-osmotrx,id=" + id + ",address=" + endpoint->substr(0, colon) + "," +
+				portProperty + "=" + endpoint->substr(colon + 1));
+			gsmNetworks.push_back(id);
+		}
 	} else if (!program.get<bool>("--gsm-off")) {
 		qemuArgs.emplace_back("-netdev");
 		qemuArgs.emplace_back("user,id=gsm-net");
 		std::string cell = "gsm-bts,id=gsm0,netdev=gsm-net";
-		if (auto arfcn = program.present("--gsm-arfcn"))
-			cell += ",arfcn=" + *arfcn;
-		if (program.get<bool>("--gsm-pcs1900"))
+		std::string arfcn = program.present("--gsm-arfcn").value_or(GSM_BUILTIN_ARFCN);
+		cell += ",arfcn=" + arfcn;
+		if (program.get<bool>("--gsm-pcs1900")) {
 			cell += ",pcs1900=on";
+		} else if (isDigits(arfcn) && arfcn.size() <= GSM_ARFCN_DIGITS_MAX) {
+			takenArfcns.push_back(std::stoul(arfcn));
+		}
 		if (auto gsmtap = program.present("--gsm-gsmtap"))
 			cell += ",gsmtap=" + *gsmtap;
 		qemuArgs.emplace_back("-object");
 		qemuArgs.emplace_back(cell);
-		machine += ",gsm-network=gsm0";
+		gsmNetworks.push_back("gsm0");
+	}
+	for (const auto &roaming : roamingCells) {
+		size_t colon = roaming.find(':');
+		std::string plmn = roaming.substr(0, colon);
+		std::string arfcn = colon == std::string::npos ? GSM_ROAMING_ARFCN : roaming.substr(colon + 1);
+		bool isPlmnValid = (plmn.size() == 5 || plmn.size() == 6) && isDigits(plmn);
+		if (!isPlmnValid || !isDigits(arfcn) || arfcn.size() > GSM_ARFCN_DIGITS_MAX) {
+			spdlog::error("--gsm-roaming expects PLMN[:ARFCN], with a PLMN of 5 or 6 digits");
+			return 1;
+		}
+		unsigned long channel = std::stoul(arfcn);
+		if (std::find(takenArfcns.begin(), takenArfcns.end(), channel) != takenArfcns.end()) {
+			spdlog::error("--gsm-roaming: ARFCN {} is taken, give each cell its own", channel);
+			return 1;
+		}
+		takenArfcns.push_back(channel);
+		std::string id = "gsm" + std::to_string(gsmNetworks.size());
+		qemuArgs.emplace_back("-object");
+		qemuArgs.emplace_back("gsm-bts,id=" + id + ",arfcn=" + arfcn + ",plmn=" + plmn + ",lu-reject-cause=11");
+		gsmNetworks.push_back(id);
+	}
+	if (gsmNetworks.size() > GSM_CELLS_MAX) {
+		spdlog::error("At most {} GSM cells: --gsm-trxmux-cells and --gsm-roaming together", GSM_CELLS_MAX);
+		return 1;
+	}
+	if (gsmNetworks.size() == 1) {
+		machine += ",gsm-network=" + gsmNetworks[0];
+	} else if (gsmNetworks.size() > 1) {
+		std::string cells = "gsm-cells,id=gsm-air";
+		for (size_t i = 0; i < gsmNetworks.size(); i++)
+			cells += ",network" + std::to_string(i) + "=" + gsmNetworks[i];
+		qemuArgs.emplace_back("-object");
+		qemuArgs.emplace_back(cells);
+		machine += ",gsm-network=gsm-air";
 	}
 
 	if (program.get<bool>("--no-quirks"))
