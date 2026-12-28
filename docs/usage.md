@@ -117,6 +117,7 @@ pmb887x-emu -f fullflash.bin --sdcard card.img
 | Browser | `F9` |
 | Application (menu) | `F10` or `Menu` |
 | Shift | `F11` |
+| Video call | `F12` |
 | Volume up | Numpad `+` |
 | Volume down | Numpad `-` |
 | `C` | Backspace |
