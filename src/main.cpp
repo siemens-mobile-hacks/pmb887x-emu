@@ -242,6 +242,18 @@ int main(int argc, char *argv[]) {
 	program.add_argument("--gsm-gsmtap")
 		.help("Send the built-in cell's air traffic as GSMTAP to HOST, UDP port 4729")
 		.nargs(1);
+	program.add_argument("--gsm-attach-reject")
+		.help("The built-in cell rejects every GPRS attach with this GMM cause")
+		.scan<'u', unsigned>()
+		.nargs(1);
+	program.add_argument("--gsm-access-reject")
+		.help("The built-in cell rejects the first N requests for a dedicated channel")
+		.scan<'u', unsigned>()
+		.nargs(1);
+	program.add_argument("--gsm-ccch-timeslots")
+		.help("The built-in cell carries a CCCH on N timeslots, 1 to 4 (default 1, combined with SDCCH/4)")
+		.scan<'u', unsigned>()
+		.nargs(1);
 	program.add_argument("--gsm-trxmux-cells")
 		.help("Join N cells of the TRX multiplexer at once (default 1)")
 		.scan<'u', unsigned>()
@@ -548,9 +560,11 @@ int main(int argc, char *argv[]) {
 	bool builtinCell = !program.is_used("--gsm-osmotrx") && !program.is_used("--gsm-trxmux") &&
 		!program.get<bool>("--gsm-off");
 	bool cellOptions = program.is_used("--gsm-arfcn") || program.get<bool>("--gsm-pcs1900") ||
-		program.is_used("--gsm-gsmtap");
+		program.is_used("--gsm-gsmtap") || program.is_used("--gsm-attach-reject") ||
+		program.is_used("--gsm-access-reject") || program.is_used("--gsm-ccch-timeslots");
 	if (cellOptions && !builtinCell) {
-		spdlog::error("--gsm-arfcn, --gsm-pcs1900, and --gsm-gsmtap apply only to the built-in cell");
+		spdlog::error("--gsm-arfcn, --gsm-pcs1900, --gsm-gsmtap, --gsm-*-reject and --gsm-ccch-timeslots need the "
+			"built-in cell");
 		return 1;
 	}
 	bool trxmux = program.is_used("--gsm-trxmux");
@@ -598,6 +612,12 @@ int main(int argc, char *argv[]) {
 		}
 		if (auto gsmtap = program.present("--gsm-gsmtap"))
 			cell += ",gsmtap=" + *gsmtap;
+		if (auto cause = program.present<unsigned>("--gsm-attach-reject"))
+			cell += ",attach-reject-cause=" + std::to_string(*cause);
+		if (auto count = program.present<unsigned>("--gsm-access-reject"))
+			cell += ",access-reject-count=" + std::to_string(*count);
+		if (auto timeslots = program.present<unsigned>("--gsm-ccch-timeslots"))
+			cell += ",ccch-timeslots=" + std::to_string(*timeslots);
 		qemuArgs.emplace_back("-object");
 		qemuArgs.emplace_back(cell);
 		gsmNetworks.push_back("gsm0");

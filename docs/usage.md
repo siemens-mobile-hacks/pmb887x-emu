@@ -470,6 +470,9 @@ Cell options:
   GSM850 is 128–251, GSM900 is 0–124 and 975–1023, DCS1800 is 512–885.
 - `--gsm-pcs1900`: `--gsm-arfcn` 512–810 is a PCS1900 channel.
 - `--gsm-gsmtap HOST`: copy of the air traffic as GSMTAP to UDP port 4729, for example for Wireshark.
+- `--gsm-attach-reject CAUSE`: the cell refuses every GPRS attach with this GMM cause (3GPP TS 24.008 10.5.5.14), to see how the phone retries.
+- `--gsm-access-reject N`: the cell answers the first N requests for a dedicated channel with Immediate Assignment Reject and a wait of 1 s.
+- `--gsm-ccch-timeslots N`: the cell carries a CCCH on N timeslots (1 to 4, 3GPP TS 45.002 6.5.1). With 1, TS0 combines the CCCH with SDCCH/4; with more, the CCCHs are on TS0, TS2, TS4 and TS6 and SDCCH/8 is on TS1.
 
 ```sh
 pmb887x-emu -f fullflash.bin --gsm-arfcn 600 --gsm-gsmtap 127.0.0.1
