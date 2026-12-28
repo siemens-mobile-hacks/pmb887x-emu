@@ -452,7 +452,7 @@ sudo udevadm settle
 ### Built-in cell
 
 Runs by default: network 001-01, GPRS through the host.
-No calls, SMS or MMS.
+No calls, SMS, MMS or USSD.
 
 Internet profile on the phone:
 
@@ -480,7 +480,7 @@ pmb887x-emu -f fullflash.bin --gsm-arfcn 600 --gsm-gsmtap 127.0.0.1
 
 ### Osmocom network
 
-Run multiple emulators in one cell with calls, SMS, MMS and internet access.
+Run multiple emulators in one cell with calls, SMS, MMS, USSD and internet access.
 
 ```sh
 (cd bts && docker compose up -d)
