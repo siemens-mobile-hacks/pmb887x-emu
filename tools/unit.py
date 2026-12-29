@@ -45,6 +45,7 @@ PHONE_NUMBERS = range(10 ** 8, 10 ** 9)
 AUDIO_INPUT_COUPLING_DB = -22
 AUDIO_DRAIN_S = 0.15
 FIRMWARE_START_S = 5
+BURNT_CHIP_MARKER = b"absolute maximum"
 USB_SERIAL_SETTLE_S = 3
 BSP_ROOT = ROOT / "bsp"
 TYPESCRIPT_INSTALL_MARKER = BSP_ROOT / "node_modules" / ".modules.yaml"
@@ -193,7 +194,24 @@ def usb_serial_path(address, timeout):
     return None
 
 
+class Emulator(subprocess.Popen):
+    burnt_chip = None
+
+    def forward_output(self, source, target, prefix=b""):
+        for line in source:
+            target.write(prefix + line)
+            target.flush()
+            if BURNT_CHIP_MARKER in line:
+                self.burnt_chip = line.decode(errors="replace").strip()
+
+
+def check_burnt_chip(emulator):
+    if emulator.burnt_chip:
+        raise RuntimeError(f"a chip burnt: {emulator.burnt_chip}")
+
+
 def check_emulator(emulator):
+    check_burnt_chip(emulator)
     status = emulator.poll()
     if status is not None:
         raise RuntimeError(f"QEMU exited with status {status} before the test finished")
@@ -337,13 +355,6 @@ def forward_e2e_output(source, monitor):
         sys.stdout.buffer.flush()
 
 
-def forward_labeled_output(source, label):
-    prefix = f"[{label}] ".encode()
-    for line in source:
-        sys.stdout.buffer.write(prefix + line)
-        sys.stdout.buffer.flush()
-
-
 def print_e2e_result(unit, passed):
     if passed:
         print(f"ok 1 - {unit}\n1..1\n# result: PASS (0 failed)", flush=True)
@@ -355,6 +366,8 @@ def wait_for_test(test, emulators, timeout, deadline, connected=None):
     while True:
         test_status = test.poll()
         if test_status is not None:
+            for emulator in emulators:
+                check_burnt_chip(emulator)
             return test_status
         for emulator in emulators:
             check_emulator(emulator)
@@ -568,12 +581,17 @@ class TestRun:
         emulator_env = None
         if args.wasm:
             command, emulator_env = wasm_emulator_command(command, args.wasm.resolve())
-        stdout, stderr = (subprocess.PIPE, subprocess.STDOUT) if label else (None, None)
-        self.emulator = subprocess.Popen(
+        stdout, stderr = (subprocess.PIPE, subprocess.STDOUT) if label else (None, subprocess.PIPE)
+        self.emulator = Emulator(
             command, cwd=ROOT, env=emulator_env, start_new_session=True, stdout=stdout, stderr=stderr
         )
         if label:
-            threading.Thread(target=forward_labeled_output, args=(self.emulator.stdout, label), daemon=True).start()
+            output = (self.emulator.stdout, sys.stdout.buffer, f"[{label}] ".encode())
+        else:
+            output = (self.emulator.stderr, sys.stderr.buffer)
+        output_thread = threading.Thread(target=self.emulator.forward_output, args=output, daemon=True)
+        output_thread.start()
+        stack.callback(output_thread.join, timeout=5)
         stack.callback(stop, self.emulator)
         if script:
             time.sleep(FIRMWARE_START_S)
