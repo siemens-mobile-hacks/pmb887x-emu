@@ -266,7 +266,7 @@ int main(int argc, char *argv[]) {
 	program.add_group("Serial options");
 
 	program.add_argument("--serial")
-		.help("Connect [PORT=]BACKEND to the first UART (default), USART0, USART1, USIF, UART1, UART2, UART3 or USB")
+		.help("Connect [PORT=]BACKEND to a UART of the SoC (the first one by default) or to USB")
 		.append()
 		.nargs(1);
 

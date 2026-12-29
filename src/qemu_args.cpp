@@ -4,7 +4,6 @@
 
 #include <charconv>
 #include <filesystem>
-#include <set>
 #include <stdexcept>
 
 std::vector<std::string> getQemuClockArguments(
@@ -26,13 +25,6 @@ static std::string usbIpHost(const std::string &id, const std::string &address, 
 	return "usb-slave-usbip,id=" + id + ",listen=" + listen + (autoAttach ? ",auto-attach=on" : "");
 }
 
-/* An unnamed port is the first -serial slot, which the machine gives to the first UART of the SoC. */
-static const std::string CONSOLE_PORT = "console";
-
-static const std::set<std::string> KNOWN_SERIAL_PORTS = {
-	"USART0", "USART1", "USIF", "UART1", "UART2", "UART3", "USB",
-};
-
 std::vector<std::string> getQemuSerialArguments(
 	const std::vector<std::string> &serial,
 	bool usartd,
@@ -40,60 +32,41 @@ std::vector<std::string> getQemuSerialArguments(
 	bool usbAutoAttach
 ) {
 	std::vector<std::string> arguments;
-	std::set<std::string> ports;
+	bool hasUsbSerial = false;
 	if (usartd) {
-		ports.insert("USART0");
-		arguments.emplace_back("-chardev");
-		arguments.emplace_back(isWindows() ? "socket,id=USART0,host=127.0.0.1,port=11111" : "socket,id=USART0,path=/tmp/siemens.sock");
-		arguments.insert(arguments.end(), { "-serial", "none" });
+		std::string socket = isWindows() ? "host=127.0.0.1,port=11111" : "path=/tmp/siemens.sock";
+		arguments.insert(arguments.end(), { "-chardev", "socket,id=usartd," + socket, "-serial", "chardev:usartd" });
 	}
 
 	for (const auto &spec : serial) {
 		auto separator = spec.find_first_of("=,:/\\");
-		bool named = separator != std::string::npos && spec[separator] == '=';
-		auto port = named ? spec.substr(0, separator) : CONSOLE_PORT;
-		auto backend = named ? spec.substr(separator + 1) : spec;
-		if (named && !KNOWN_SERIAL_PORTS.contains(port))
-			throw std::invalid_argument("Unknown --serial port: " + port);
-		if (backend.empty())
-			throw std::invalid_argument("Missing --serial backend for " + port);
-		if (!ports.insert(port).second)
-			throw std::invalid_argument("Duplicate serial connection for " + port);
+		if (separator == std::string::npos || spec[separator] != '=') {
+			arguments.insert(arguments.end(), { "-serial", spec });
+			continue;
+		}
 
+		auto port = spec.substr(0, separator);
+		auto backend = spec.substr(separator + 1);
 		if (port == "USB") {
-			if (usbIp)
-				throw std::invalid_argument("--serial USB=... and --usb-ip are mutually exclusive");
+			hasUsbSerial = true;
 			arguments.insert(arguments.end(), {
 				"-object", "usb-slave-virtual,id=usb-host",
 				"-object", "usb-virtual-serial,id=usb-serial,host=usb-host,path=" + escapeQemuOptionValue(backend)
 			});
-			continue;
-		}
-
-		std::string chardev;
-		if (backend.starts_with("/dev/") || backend.starts_with("COM")) {
-			chardev = "serial,id=" + port + ",path=" + escapeQemuOptionValue(backend);
-		} else if (backend == "stdio" || backend == "pty" || backend == "null") {
-			chardev = backend + ",id=" + port;
-		} else if (!named) {
-			arguments.insert(arguments.end(), { "-serial", backend });
-			continue;
+		} else if (backend.starts_with("/dev/") || backend.starts_with("COM")) {
+			arguments.insert(arguments.end(), {
+				"-chardev", "serial,id=" + port + ",path=" + escapeQemuOptionValue(backend)
+			});
 		} else {
-			throw std::invalid_argument("Unsupported --serial backend for " + port + ": " + backend);
-		}
-		arguments.insert(arguments.end(), { "-chardev", chardev });
-		if (!named) {
-			arguments.insert(arguments.end(), { "-serial", "chardev:" + port });
-		} else if (port == "USART0") {
-			arguments.insert(arguments.end(), { "-serial", "none" });
+			arguments.insert(arguments.end(), { "-chardev", backend + ",id=" + port });
 		}
 	}
 
-	if (ports.contains(CONSOLE_PORT) && ports.contains("USART0"))
-		throw std::invalid_argument("--serial without PORT= and USART0 both take the first serial slot");
+	if (usbIp && hasUsbSerial)
+		throw std::invalid_argument("--serial USB=... and --usb-ip are mutually exclusive");
 	if (usbIp)
 		arguments.insert(arguments.end(), { "-object", usbIpHost("usb-host", *usbIp, usbAutoAttach) });
-	if (usbIp || ports.contains("USB"))
+	if (usbIp || hasUsbSerial)
 		arguments.insert(arguments.end(), { "-global", "usb-slave-port.host=usb-host" });
 	return arguments;
 }

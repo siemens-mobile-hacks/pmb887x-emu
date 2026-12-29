@@ -178,10 +178,10 @@ pmb887x-emu -f fullflash.bin --accessory usb-cable --serial USART0=/dev/tnt0 --s
 ```
 
 Repeat `--serial PORT=BACKEND` in any order.
-Omitting `PORT=` selects the first UART of the SoC: `USART0` on PMB887x, `UART1` on OMAP310.
-`--usartd` reserves `USART0`.
+Omitting `PORT=` selects the first UART of the SoC: `USART0` on PMB887x, `ASC0` on E-GOLD, `UART1` on OMAP310.
+`--usartd` takes this UART.
 
-- For the UARTs (`USART0`, `USART1` and `USIF` on PMB887x, `UART1`, `UART2` and `UART3` on OMAP310), use a device path such as `/dev/ttyUSB0` or `COM4`, or select `stdio`, `pty` or `null`.
+- For the UARTs, use their names from the SoC (`USART0`, `USART1` and `USIF` on PMB887x, `ASC0` and `ASC1` on E-GOLD, `UART1`, `UART2` and `UART3` on OMAP310) and a device path such as `/dev/ttyUSB0` or `COM4`, or select `stdio`, `pty` or `null`.
 - For `USB`, connect a USB cable and wait for the modem to become ready before sending data.
   Use either `--serial USB=...` or [USB/IP](#usb).
 
