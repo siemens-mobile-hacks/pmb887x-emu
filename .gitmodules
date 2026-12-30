@@ -3,7 +3,7 @@
 	url = https://github.com/siemens-mobile-hacks/qemu-pmb887x
 [submodule "bsp"]
 	path = bsp
-	url = https://github.com/Azq2/pmb887x-dev
+	url = https://github.com/siemens-mobile-hacks/pmb887x-dev
 [submodule "third_party/argparse"]
 	path = third_party/argparse
 	url = https://github.com/p-ranav/argparse
