@@ -15,6 +15,7 @@ add_library(
 	eeprom.cpp
 	esn.cpp
 	fullflash.cpp
+	identity.cpp
 	otp.cpp
 	recalc.cpp
 	../crypto/md4.cpp

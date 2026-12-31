@@ -229,6 +229,51 @@ S75 prototype firmware V30.3 and V30.4 compares the stored ESN with the one in t
 Release firmware leaves the flash ID blank, and the short 20-byte block of older firmware has none; neither is changed.
 PapuaUtils does not handle this block.
 
+### 7.6 E-GOLD phones
+
+PapuaUtils does not handle E-GOLD (C60, M55, MC60 and others).
+
+A partition starts with a header `FE FE` + `EELITE` or `EEFULL` + 6 bytes + `FE FE`, at offset `0x10` or `0x80`.
+Its entry table grows downwards from the end of the partition.
+A partition takes one erase sector of the flash, so its size depends on the flash chip.
+S55 and its relatives keep EEFULL in the eight 8 KiB sectors at the end of the flash.
+The header does not store the size:
+
+| Phones | Header offset | EELITE | EEFULL |
+|--------|---------------|--------|--------|
+| A52, A55, A57, C55 | `0x10` | `0x20000` | `0x20000` |
+| S55, S57, SL55, SL56, SX1 | `0x80` | `0x10000` | `0x2000` |
+| A60, A65, A70, A75, C60, M55, MC60 | `0x80` | `0x10000` | `0x10000` |
+| A31, A120, AF51, AX72, C110, CL85 | `0x80` | `0x20000` | `0x20000` |
+
+The emulator tries the sizes from `0x2000` up.
+The size is right when the last 12 bytes are a valid entry whose address lies in the partition.
+
+The keys and the generated blocks are the same, with these differences:
+
+| Item | E-GOLD |
+|------|--------|
+| HASH | bootcore + `0x330` (A50: `0x32E`); the bootcore starts at a multiple of `0x200000` and has `4C 53` at `0x206`; prototypes (M55, SL55) can have this area erased, then only the EEPROM keys are used |
+| IMEI in the bootcore | none |
+| Flash ID | bootcore + `0x7FE26`: `u16` vendor, `u16` device; for AMD flash the device is the second ID word, the first one is `227E` |
+| BKEY | first 16 bytes of the EELITE partition, outside of the EEPROM blocks |
+| Blocks 76, 5008, 5009, 5077, 5121, 5122 | replaced, same content as above |
+| Block 5123, 12 bytes | the first 4 bytes stay, then the first 8 bytes of block 5121 |
+| Block 5123, 14 bytes (A52, A55, A57, C55) | the first 5 bytes and the last one stay, the first 8 bytes of block 5121 are between them |
+| Block 5123, 4 bytes (prototypes) | not changed |
+| Blocks 52, 67, 320, 5468 | not changed |
+
+The firmware mixes the ID of the flash into the ESN that it reads from the flash OTP (words are `u16`):
+
+| Flash | ESN | IMEI |
+|-------|-----|------|
+| AMD | SecSi words 0–3 | SecSi words 8–11 |
+| Intel, ST | OTP words `0x81`–`0x84` | OTP words `0x85`–`0x88` |
+
+`ESN[15:0] = ror(ror(vid ^ w0, 5) ^ w2, 3)`, `ESN[31:16] = rol(rol(pid ^ w1, 4) ^ w3, 2)`, where `pid` is the first device ID word.
+
+The output is byte-identical to M55, C110, AL21 and SL55 fullflashes that already use SKEY and master codes `12345678`.
+
 ## 8. What the emulator does with it
 
 With `--siemens-recalc`, `pmb887x-emu` runs the algorithm with the defaults listed above.

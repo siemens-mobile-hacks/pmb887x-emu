@@ -1,5 +1,7 @@
 #pragma once
 
+#include "siemens/otp.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -10,15 +12,22 @@ namespace SiemensFW {
 
 class Eeprom;
 
+enum class ChipFamily {
+	SGOLD,
+	EGOLD,
+};
+
 struct BootcoreVersion {
 	uint8_t major = 0;
 	uint8_t minor = 0;
 };
 
 struct BootcoreLayout {
+	ChipFamily chipFamily = ChipFamily::SGOLD;
 	BootcoreVersion version;
 	size_t hashOffset = 0;
-	size_t imeiOffset = 0;
+	std::optional<size_t> imeiOffset = std::nullopt;
+	std::optional<FlashId> flashId = std::nullopt;
 };
 
 struct FullflashInfo {
@@ -38,6 +47,8 @@ struct Otp {
 	std::string otp1;
 };
 
+Otp buildOtp(const std::vector<uint8_t> &fullflash, const std::string &esn, const std::string &imei);
+std::string probeFlashId(const std::string &path);
 std::optional<FullflashInfo> probeFullflash(const std::string &path);
 std::optional<BootcoreLayout> getBootcoreLayout(const std::vector<uint8_t> &fullflash);
 std::optional<FullflashInfo> getFullflashInfo(const Eeprom &eeprom, const std::vector<uint8_t> &fullflash);

@@ -1,6 +1,7 @@
 #include "eeprom.h"
 #include "utils/binary.h"
 
+#include <algorithm>
 #include <cstring>
 #include <format>
 
@@ -22,6 +23,13 @@ static const size_t X85_DATA_CHUNK_SIZE = 0x10;
 static const size_t X85_EELITE_MAX_LINEAR_SIZE = 0x10;
 static const size_t X85_EEFULL_MAX_LINEAR_SIZE = 0x200;
 
+static const size_t EGOLD_HEADER_OFFSETS[] = { 0x10, 0x80 };
+static const size_t EGOLD_HEADER_SIZE = 16;
+static const size_t EGOLD_ENTRY_SIZE = 12;
+static const size_t EGOLD_PARTITION_MIN_SIZE = 0x2000;
+static const size_t EGOLD_PARTITION_MAX_SIZE = 0x20000;
+static const size_t EGOLD_DUMP_ALIGNMENT = 0x200000;
+
 static const uint32_t EEFULL_ID_OFFSET = 5000;
 static const uint32_t ENTRY_STATE_MASK = 0xAAAAAAAA;
 
@@ -39,6 +47,19 @@ bool Eeprom::isEntryStateValid(EntryState state) {
 		case EntryState::WRITING:
 		case EntryState::VALID:
 		case EntryState::OBSOLETE:
+			return true;
+	}
+	return false;
+}
+
+bool Eeprom::isEntryStateValid(EgoldEntryState state) {
+	switch (state) {
+		case EgoldEntryState::FREE:
+		case EgoldEntryState::WRITING:
+		case EgoldEntryState::VALID:
+		case EgoldEntryState::REPLACING:
+		case EgoldEntryState::OBSOLETE:
+		case EgoldEntryState::CANCELLED:
 			return true;
 	}
 	return false;
@@ -71,6 +92,38 @@ Eeprom::PartitionType Eeprom::readPartitionType(Layout layout, size_t blockOffse
 	return type;
 }
 
+const uint8_t *Eeprom::findEgoldPartitionHeader(size_t partitionOffset) const {
+	if (partitionOffset + EGOLD_PARTITION_MIN_SIZE > m_data.size())
+		return nullptr;
+
+	for (size_t offset : EGOLD_HEADER_OFFSETS) {
+		const uint8_t *header = &m_data[partitionOffset + offset];
+		if (memcmp(header, "\xFE\xFE", 2) != 0 || memcmp(header + EGOLD_HEADER_SIZE - 2, "\xFE\xFE", 2) != 0)
+			continue;
+		if (memcmp(header + 2, "EELITE", 6) == 0 || memcmp(header + 2, "EEFULL", 6) == 0)
+			return header;
+	}
+	return nullptr;
+}
+
+// The header does not store the size: the first EIT entry is at the end of the partition and points into it.
+size_t Eeprom::getEgoldPartitionSize(size_t partitionOffset) const {
+	for (size_t size = EGOLD_PARTITION_MIN_SIZE; size <= EGOLD_PARTITION_MAX_SIZE; size *= 2) {
+		if (partitionOffset + size > m_data.size())
+			break;
+
+		const uint8_t *entry = &m_data[partitionOffset + size - EGOLD_ENTRY_SIZE];
+		auto state = (EgoldEntryState) entry[0];
+		bool isUsedEntry = state != EgoldEntryState::FREE && isEntryStateValid(state) && entry[7] == 0 && entry[10] == 0;
+		size_t partitionMask = (EGOLD_DUMP_ALIGNMENT - 1) & ~(size - 1);
+		if (isUsedEntry && ((readUInt32LE(entry + 4) ^ partitionOffset) & partitionMask) == 0)
+			return size;
+		if (findEgoldPartitionHeader(partitionOffset + size))
+			break;
+	}
+	return 0;
+}
+
 size_t Eeprom::getEefullMetadataSize(const Block &block, size_t entryOffset) const {
 	uint8_t version = m_data[getBlockByteOffset(block, 0)];
 	size_t metadataSize = (version & 0x80) != 0 && version != 0xFF ? 6 : 1;
@@ -100,6 +153,13 @@ void Eeprom::parsePartitions() {
 				m_layout = Layout::X85;
 			}
 		}
+	}
+	if (m_layout != Layout::UNKNOWN)
+		return;
+
+	for (size_t offset = 0; offset < m_data.size(); offset += EGOLD_PARTITION_MIN_SIZE) {
+		if (const uint8_t *header = findEgoldPartitionHeader(offset))
+			parsePartitionEgold(offset, header);
 	}
 }
 
@@ -214,6 +274,35 @@ void Eeprom::parsePartitionX85(PartitionType type, size_t blockOffset) {
 	}
 }
 
+void Eeprom::parsePartitionEgold(size_t partitionOffset, const uint8_t *header) {
+	if (memcmp(header + 2, "EELITE", 6) == 0)
+		m_bkeyOffset = partitionOffset;
+
+	size_t partitionSize = getEgoldPartitionSize(partitionOffset);
+	if (partitionSize == 0)
+		return;
+
+	size_t dataOffset = (size_t) (header - m_data.data()) + EGOLD_HEADER_SIZE;
+	size_t entryOffset = partitionOffset + partitionSize - EGOLD_ENTRY_SIZE;
+	for (; entryOffset >= dataOffset; entryOffset -= EGOLD_ENTRY_SIZE) {
+		auto state = (EgoldEntryState) m_data[entryOffset];
+		if (!isEntryStateValid(state))
+			throw EepromError(std::format("Unknown entry state at {:08X}", entryOffset));
+		if (state == EgoldEntryState::FREE)
+			return;
+		if (state != EgoldEntryState::VALID && state != EgoldEntryState::REPLACING)
+			continue;
+
+		size_t storedSize = readUInt16LE(&m_data[entryOffset + 2]);
+		size_t relativeOffset = readUInt32LE(&m_data[entryOffset + 4]) & (partitionSize - 1);
+		if (storedSize > partitionSize - relativeOffset)
+			throw EepromError(std::format("Block data out of range at {:08X}", entryOffset));
+
+		uint32_t id = readUInt16LE(&m_data[entryOffset + 8]);
+		m_blocks.insert_or_assign(id, Block { partitionOffset + relativeOffset, storedSize, BlockLayout::LINEAR });
+	}
+}
+
 const Eeprom::Block &Eeprom::getBlockMetadata(uint32_t id) const {
 	auto iterator = m_blocks.find(id);
 	if (iterator == m_blocks.end())
@@ -260,6 +349,25 @@ bool Eeprom::writeBlock(uint32_t id, const std::vector<uint8_t> &value) {
 		}
 	}
 	return changed;
+}
+
+std::optional<std::array<uint8_t, 16>> Eeprom::readBkeyArea() const {
+	if (!m_bkeyOffset)
+		return std::nullopt;
+
+	std::array<uint8_t, 16> bkey;
+	std::copy_n(m_data.begin() + *m_bkeyOffset, bkey.size(), bkey.begin());
+	return bkey;
+}
+
+bool Eeprom::writeBkeyArea(const std::array<uint8_t, 16> &bkey) {
+	if (!m_bkeyOffset)
+		throw EepromError("EEPROM has no BKEY area");
+	if (readBkeyArea() == bkey)
+		return false;
+
+	std::copy(bkey.begin(), bkey.end(), m_data.begin() + *m_bkeyOffset);
+	return true;
 }
 
 }

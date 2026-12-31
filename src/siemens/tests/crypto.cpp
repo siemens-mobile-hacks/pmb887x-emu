@@ -82,4 +82,12 @@ TEST_CASE("Siemens identities convert to exact OTP and reject malformed input") 
 	CHECK(SiemensFW::imeiToOtp("490154203237518") == "94104502237315FF");
 	CHECK_THROWS_AS(SiemensFW::imeiToOtp("12345678901234X"), std::invalid_argument);
 	CHECK_THROWS_AS(SiemensFW::esnToOtp("1234567Z"), std::invalid_argument);
+
+	static const SiemensFW::FlashId AMD_FLASH = { 0x0001, { 0x227E, 0x2212, 0x2200 } };
+	static const SiemensFW::FlashId INTEL_FLASH = { 0x0089, { 0x8854 } };
+	CHECK(SiemensFW::buildEgoldOtp(AMD_FLASH, "12345678", "490154203237518") ==
+		"00000000C2BB6F23FFFFFFFFFFFFFFFF94104502237315FF");
+	CHECK(SiemensFW::buildEgoldOtp(INTEL_FLASH, "12345678", "490154203237518") == "00000000C6FBC58194104502237315FF");
+	CHECK_THROWS_AS(SiemensFW::buildEgoldOtp(AMD_FLASH, "1234567Z", "490154203237518"), std::invalid_argument);
+	CHECK_THROWS_AS(SiemensFW::buildEgoldOtp(AMD_FLASH, "12345678", ""), std::invalid_argument);
 }

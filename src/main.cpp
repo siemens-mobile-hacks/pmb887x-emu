@@ -16,8 +16,7 @@
 #include "config.h"
 #include "qemu_args.h"
 #include "siemens/fullflash.h"
-#include "siemens/otp.h"
-#include "siemens/recalc.h"
+#include "siemens/identity.h"
 #include "utils/file.h"
 #include "utils/process.h"
 #include "utils/string.h"
@@ -46,6 +45,7 @@ struct SimOptions {
 static std::string getSimDevice(const SimOptions &sim);
 
 struct FlashOptions {
+	std::string id;
 	std::string otp0;
 	std::string otp1;
 	std::string otp0File;
@@ -478,65 +478,39 @@ int main(int argc, char *argv[]) {
 	}
 
 	FlashOptions flash0 = {
+		.id = SiemensFW::probeFlashId(fullflash),
 		.otp0 = program.get<std::string>("--flash-otp0"),
 		.otp1 = program.get<std::string>("--flash-otp1"),
 		.otp0File = program.get<std::string>("--flash-otp0-file"),
 		.otp1File = program.get<std::string>("--flash-otp1-file"),
 		.efaFile = program.get<std::string>("--flash-efa-file"),
 	};
+	bool hasSiemensIdentity = program.is_used("--siemens-esn") || program.is_used("--siemens-imei");
 	bool hasOTP = !flash0.otp0.empty() || !flash0.otp1.empty() || !flash0.otp0File.empty() ||
 		!flash0.otp1File.empty() || !flash0.efaFile.empty();
 
-	if (program.is_used("--siemens-esn") || program.is_used("--siemens-imei")) {
+	if (hasSiemensIdentity || (platform == "siemens" && !hasOTP)) {
+		auto mode = SiemensFW::IdentityMode::RECOVER;
+		if (hasSiemensIdentity) {
+			mode = SiemensFW::IdentityMode::GIVEN;
+		} else if (program.get<bool>("--siemens-recalc")) {
+			mode = SiemensFW::IdentityMode::RECALCULATE;
+		}
+
 		try {
-			if (!siemensEsn.empty())
-				flash0.otp0 = SiemensFW::esnToOtp(siemensEsn);
-			if (!siemensImei.empty())
-				flash0.otp1 = SiemensFW::imeiToOtp(siemensImei);
-		} catch (const std::invalid_argument &error) {
+			auto identity = SiemensFW::prepareIdentity(fullflash, mode, siemensEsn, siemensImei);
+			flash0.otp0 = identity.otp.otp0;
+			flash0.otp1 = identity.otp.otp1;
+			if (identity.patchedFullflash) {
+				if (!rw) {
+					fullflash = fullflashCopy.create(*identity.patchedFullflash);
+				} else if (!replaceFile(fullflash, *identity.patchedFullflash)) {
+					throw std::runtime_error("Can't replace fullflash: " + fullflash);
+				}
+			}
+		} catch (const std::exception &error) {
 			spdlog::error("{}", error.what());
 			return 1;
-		}
-		hasOTP = true;
-	}
-
-	if (platform == "siemens" && !hasOTP) {
-		flash0.otp0 = SiemensFW::esnToOtp(DEFAULT_ESN);
-		flash0.otp1 = SiemensFW::imeiToOtp(DEFAULT_IMEI);
-
-		if (program.get<bool>("--siemens-recalc")) {
-			try {
-				std::vector<uint8_t> data;
-				if (!readFile(fullflash, data))
-					throw std::runtime_error("Can't read fullflash: " + fullflash);
-
-				SiemensFW::Keys keys;
-				keys.imei = DEFAULT_IMEI;
-				keys.esn = (uint32_t) std::stoul(DEFAULT_ESN, nullptr, 16);
-				keys.skey = 12345678;
-				keys.masterKeys.fill(12345678);
-				auto result = SiemensFW::recalculateFullflash(data, keys);
-				if (result && result->changed) {
-					if (rw) {
-						if (!replaceFile(fullflash, data))
-							throw std::runtime_error("Can't replace fullflash: " + fullflash);
-					} else {
-						fullflash = fullflashCopy.create(data);
-					}
-				}
-			} catch (const std::exception &err) {
-				spdlog::error("{}", err.what());
-				return 1;
-			}
-		} else if (!fullflash.empty()) {
-			try {
-				if (auto otp = SiemensFW::recoverOtp(fullflash)) {
-					flash0.otp0 = otp->otp0;
-					flash0.otp1 = otp->otp1;
-				}
-			} catch (const std::exception &err) {
-				spdlog::warn("{}", err.what());
-			}
 		}
 	}
 
@@ -669,6 +643,7 @@ int main(int argc, char *argv[]) {
 			flash0.efaFile = fullflash + ".cfi-efa";
 	}
 	const std::pair<std::string, std::string> flashProperties[] = {
+		{ "flash-id", flash0.id },
 		{ "flash-otp0", flash0.otp0 },
 		{ "flash-otp1", flash0.otp1 },
 		{ "flash-otp0-file", flash0.otp0File },

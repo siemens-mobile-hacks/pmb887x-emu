@@ -9,7 +9,7 @@
 namespace SiemensFW {
 
 /*
- * In-memory "recalculation" of a Siemens x65/x75/x85 fullflash for a given
+ * In-memory "recalculation" of a Siemens EGOLD or x65/x75/x85 fullflash for a given
  * IMEI / ESN / SKEY, equivalent to "Recalc Fullflash" in x65PapuaUtils.
  * See docs/recalc-algorithm.md for the description of the algorithm.
  */

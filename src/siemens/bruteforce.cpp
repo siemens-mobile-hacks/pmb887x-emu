@@ -21,6 +21,7 @@
 namespace SiemensFW {
 
 static const uint8_t BLOCK5077_TAIL[6] = { 0x3D, 0x06, 0x06, 0x0B, 0x80, 0xF3 };
+static const size_t BLOCK5077_MIN_ERASED_COUNT = 0xD8 / 2;
 static const std::array<uint8_t, 16> RECALCULATED_HASH = {
 	0x54, 0xF8, 0x0A, 0xC1, 0x2A, 0xCD, 0x94, 0xB2, 0xF5, 0xCF, 0xFB, 0x9B, 0xF7, 0xE4, 0xD4, 0x93,
 };
@@ -321,7 +322,9 @@ static std::tuple<bool, uint32_t> recoverEsnFromBlock5077(
 		for (size_t lane = 0; lane < CIPHER_BATCH_SIZE; lane++) {
 			if (!hasValidChecksum(&data[lane][8], 0xD8))
 				continue;
-			if (std::equal(data[lane].begin() + 0xE2, data[lane].end(), BLOCK5077_TAIL))
+			bool hasKnownTail = std::equal(data[lane].begin() + 0xE2, data[lane].end(), BLOCK5077_TAIL);
+			size_t erasedCount = std::count(data[lane].begin() + 8, data[lane].begin() + 0xE0, 0xFF);
+			if (hasKnownTail || erasedCount >= BLOCK5077_MIN_ERASED_COUNT)
 				return firstCandidate + lane;
 		}
 		return std::nullopt;

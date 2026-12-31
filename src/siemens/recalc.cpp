@@ -10,6 +10,7 @@
 
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <cstring>
 
 namespace SiemensFW {
@@ -27,6 +28,9 @@ static const uint8_t BLOCK52_TAIL[145] = {
 	0x6a, 0xe9, 0x5e, 0x0a, 0xb2, 0xbe, 0x4b, 0xa7, 0xa8, 0x58, 0x44, 0x28, 0x91, 0xf4, 0xbe, 0xec,
 	0xef,
 };
+
+static const size_t BLOCK5123_COPY_SIZE = 8;
+static const size_t C55_BLOCK5123_SIZE = 14;
 
 struct GeneratedBlock {
 	uint32_t id;
@@ -147,6 +151,18 @@ static std::vector<uint8_t> buildBlock5123(const std::vector<uint8_t> &block5121
 	return block;
 }
 
+// The bytes before the copy differ between EGOLD dumps and their meaning is unknown, so they stay unchanged.
+static std::vector<uint8_t> buildEgoldBlock5123(const Eeprom &eeprom, const std::vector<uint8_t> &block5121) {
+	std::vector<uint8_t> block(0xC);
+	if (eeprom.hasBlock(5123))
+		block = eeprom.readBlock(5123);
+
+	size_t copyOffset = block.size() == C55_BLOCK5123_SIZE ? 5 : 4;
+	if (block.size() >= copyOffset + BLOCK5123_COPY_SIZE)
+		std::copy_n(block5121.begin(), BLOCK5123_COPY_SIZE, block.begin() + copyOffset);
+	return block;
+}
+
 // EEPROM LITE block 52
 static std::vector<uint8_t> buildBlock52(const std::array<uint8_t, 16> &bkey, uint8_t verDown) {
 	std::vector<uint8_t> block(0x122, 0xFF);
@@ -182,9 +198,8 @@ std::optional<RecalcResult> recalculateFullflash(std::vector<uint8_t> &fullflash
 	std::array<uint8_t, 16> bkey, hash;
 	calculateBkeyAndHash(keys.esn, keys.skey, bkey, hash);
 
-	// Bootcore: HASH + IMEI string
+	// Bootcore: HASH and, on SGOLD, the IMEI string
 	size_t hashOffset = layout->hashOffset;
-	size_t imeiOffset = layout->imeiOffset;
 
 	bool hasBootcoreIdentity = !isErasedData(&fullflash[hashOffset], 16);
 	if (!hasBootcoreIdentity)
@@ -199,27 +214,40 @@ std::optional<RecalcResult> recalculateFullflash(std::vector<uint8_t> &fullflash
 		result.changed = true;
 	}
 
-	if (hasBootcoreIdentity && memcmp(&fullflash[imeiOffset], keys.imei.data(), 15) != 0) {
-		memcpy(&fullflash[imeiOffset], keys.imei.data(), 15);
-		spdlog::info("[recalc] BCORE: IMEI replaced with {}", keys.imei);
-		result.changed = true;
+	if (hasBootcoreIdentity && layout->imeiOffset) {
+		uint8_t *imei = &fullflash[*layout->imeiOffset];
+		if (memcmp(imei, keys.imei.data(), 15) != 0) {
+			memcpy(imei, keys.imei.data(), 15);
+			spdlog::info("[recalc] BCORE: IMEI replaced with {}", keys.imei);
+			result.changed = true;
+		}
 	}
 
 	Eeprom eeprom(fullflash);
 	auto block5121 = buildBlock5121(keys);
-	size_t block5123Size = eeprom.hasBlock(5123) ? eeprom.getBlockSize(5123) : 0;
 	std::vector<GeneratedBlock> blocks = {
-		{ 52, buildBlock52(bkey, keys.verDown), true },
 		{ 76, buildImeiBlock(keys.imei, false), true },
-		{ 320, std::vector<uint8_t>(bkey.begin(), bkey.end()), false },
 		{ 5008, buildBlock5008(keys.imei, keys.esn), true },
 		{ 5009, buildImeiBlock(keys.imei, true), true },
 		{ 5077, buildBlock5077(keys.imei, keys.esn), true },
 		{ 5121, block5121, true },
 		{ 5122, buildBlock5122(keys.skey), true },
-		{ 5123, buildBlock5123(block5121, block5123Size == 0xC), true },
-		{ 5468, buildBlock5468(keys, bkey), false },
 	};
+	if (layout->chipFamily == ChipFamily::EGOLD) {
+		blocks.push_back({ 5123, buildEgoldBlock5123(eeprom, block5121), true });
+		if (!eeprom.readBkeyArea()) {
+			result.complete = false;
+		} else if (eeprom.writeBkeyArea(bkey)) {
+			spdlog::info("[recalc] EEPROM: BKEY replaced");
+			result.changed = true;
+		}
+	} else {
+		size_t block5123Size = eeprom.hasBlock(5123) ? eeprom.getBlockSize(5123) : 0;
+		blocks.push_back({ 5123, buildBlock5123(block5121, block5123Size == 0xC), true });
+		blocks.push_back({ 52, buildBlock52(bkey, keys.verDown), true });
+		blocks.push_back({ 320, std::vector<uint8_t>(bkey.begin(), bkey.end()), false });
+		blocks.push_back({ 5468, buildBlock5468(keys, bkey), false });
+	}
 
 	for (const auto &[id, value, required] : blocks) {
 		if (!eeprom.hasBlock(id)) {

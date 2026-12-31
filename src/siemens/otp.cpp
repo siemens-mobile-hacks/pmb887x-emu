@@ -1,6 +1,11 @@
 #include "otp.h"
 
+#include "utils/binary.h"
+#include "utils/string.h"
+
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cctype>
 #include <cstdint>
 #include <stdexcept>
@@ -22,11 +27,15 @@ std::string imeiToOtp(const std::string &imei) {
 	return otpImei + "FF";
 }
 
-std::string esnToOtp(const std::string &esn) {
+static void validateEsn(const std::string &esn) {
 	if (esn.length() != 8)
 		throw std::invalid_argument("Invalid ESN: " + esn);
 	if (!std::all_of(esn.begin(), esn.end(), [](uint8_t digit) { return std::isxdigit(digit); }))
 		throw std::invalid_argument("Invalid ESN: " + esn);
+}
+
+std::string esnToOtp(const std::string &esn) {
+	validateEsn(esn);
 
 	static const uint8_t ESN_KEY[] = { 0x32, 0xE5, 0xF7, 0x03 };
 	static const char HEX_DIGITS[] = "0123456789ABCDEF";
@@ -42,6 +51,26 @@ std::string esnToOtp(const std::string &esn) {
 	}
 
 	return otpEsn + "00000000";
+}
+
+/*
+ * EGOLD firmware mixes the flash ID with the first four words of the flash OTP:
+ *   ESN[15:0]  = ror(ror(vid ^ OTP0, 5) ^ OTP2, 3)
+ *   ESN[31:16] = rol(rol(pid ^ OTP1, 4) ^ OTP3, 2)
+ * OTP0 and OTP1 are zero here. The IMEI starts at OTP4 on Intel and ST flash and at OTP8 on AMD flash.
+ */
+std::string buildEgoldOtp(const FlashId &flashId, const std::string &esn, const std::string &imei) {
+	validateEsn(esn);
+	uint32_t value = (uint32_t) std::stoul(esn, nullptr, 16);
+	uint16_t low = (uint16_t) value;
+	uint16_t high = (uint16_t) (value >> 16);
+
+	std::array<uint8_t, 8> serial = {};
+	writeUInt16LE(&serial[4], std::rotr(flashId.vid, 5) ^ std::rotl(low, 3));
+	writeUInt16LE(&serial[6], std::rotl(flashId.pid[0], 4) ^ std::rotr(high, 2));
+
+	std::string padding = flashId.vid == AMD_FLASH_VID ? "FFFFFFFFFFFFFFFF" : "";
+	return bytesToHex(serial.data(), serial.size()) + padding + imeiToOtp(imei);
 }
 
 }

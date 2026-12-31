@@ -512,3 +512,70 @@ TEST_CASE("ESN can be recovered from every supported security record", "[eeprom]
 		CHECK_FALSE(std::get<0>(SiemensFW::recoverEsn(eeprom, info, 1)));
 	}
 }
+
+static const size_t EGOLD_ENTRY_SIZE = 12;
+
+static void writeEgoldEntry(uint8_t *entry, uint8_t state, uint32_t id, uint32_t address, size_t size) {
+	entry[0] = state;
+	entry[1] = 0;
+	writeUInt16LE(entry + 2, size);
+	writeUInt32LE(entry + 4, address);
+	writeUInt16LE(entry + 8, id);
+	entry[10] = 0;
+	entry[11] = state;
+}
+
+TEST_CASE("EGOLD EEPROM blocks are found by CPU addresses in every partition size", "[eeprom][egold]") {
+	static const size_t DUMP_CPU_ADDRESS = 0x200000;
+	static const size_t LITE_OFFSET = 0x1C0000;
+
+	struct PartitionLayout {
+		size_t size;
+		size_t headerOffset;
+	};
+	for (auto [partitionSize, headerOffset] : std::initializer_list<PartitionLayout> {
+		{ 0x2000, 0x10 },
+		{ 0x2000, 0x80 },
+		{ 0x10000, 0x80 },
+		{ 0x20000, 0x10 },
+		{ 0x20000, 0x80 },
+	}) {
+		INFO("Partition size: " << partitionSize << ", header offset: " << headerOffset);
+		size_t fullOffset = LITE_OFFSET + partitionSize;
+		std::vector<uint8_t> fullflash(fullOffset + partitionSize * 2, 0xFF);
+		for (size_t offset : { LITE_OFFSET, fullOffset, fullOffset + partitionSize }) {
+			std::string_view header = offset == LITE_OFFSET ? "\xFE\xFE" "EELITE" : "\xFE\xFE" "EEFULL";
+			std::copy(header.begin(), header.end(), fullflash.begin() + offset + headerOffset);
+			fullflash[offset + headerOffset + 14] = 0xFE;
+			fullflash[offset + headerOffset + 15] = 0xFE;
+		}
+
+		auto writeBlock = [&](size_t offset, size_t index, uint8_t state, uint32_t id, uint8_t value) {
+			size_t dataOffset = offset + headerOffset + 16 + index * 4;
+			std::fill_n(fullflash.begin() + dataOffset, 4, value);
+			uint8_t *entry = &fullflash[offset + partitionSize - EGOLD_ENTRY_SIZE * (index + 1)];
+			writeEgoldEntry(entry, state, id, DUMP_CPU_ADDRESS + dataOffset, 4);
+		};
+		writeBlock(LITE_OFFSET, 0, 0xFC, 76, 0x11);
+		writeBlock(LITE_OFFSET, 1, 0xF0, 76, 0x22);
+		writeBlock(LITE_OFFSET, 2, 0xF0, 67, 0x33);
+		writeBlock(fullOffset, 0, 0xF0, 5008, 0x44);
+		writeBlock(fullOffset, 1, 0xFC, 5008, 0x55);
+		writeBlock(fullOffset, 2, 0xF8, 5009, 0x66);
+		writeBlock(fullOffset, 3, 0xFE, 5009, 0x77);
+		writeBlock(fullOffset, 4, 0x00, 0xFFFF, 0x88);
+		writeBlock(fullOffset, 5, 0xFC, 5077, 0x99);
+
+		SiemensFW::Eeprom eeprom(fullflash);
+		CHECK(eeprom.readBlock(76) == std::vector<uint8_t>(4, 0x11));
+		CHECK_FALSE(eeprom.hasBlock(67));
+		CHECK(eeprom.readBlock(5008) == std::vector<uint8_t>(4, 0x55));
+		CHECK(eeprom.readBlock(5009) == std::vector<uint8_t>(4, 0x66));
+		CHECK(eeprom.readBlock(5077) == std::vector<uint8_t>(4, 0x99));
+		CHECK_FALSE(eeprom.hasBlock(0xFFFF));
+
+		uint8_t *firstEntry = &fullflash[LITE_OFFSET + partitionSize - EGOLD_ENTRY_SIZE];
+		writeUInt32LE(firstEntry + 4, DUMP_CPU_ADDRESS + LITE_OFFSET + partitionSize - 2);
+		CHECK_THROWS_AS(SiemensFW::Eeprom(fullflash), SiemensFW::EepromError);
+	}
+}

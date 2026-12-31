@@ -47,6 +47,18 @@ It requires at least one intact security record and any companion data used by t
 use BKEY or the bootcore HASH with SKEY, EEPROM block 5468, or the encrypted EEPROM records that are tied
 to the IMEI. Recalculation remains available when none of those combinations is usable.
 
+# E-GOLD phones
+Automatic recovery and `--siemens-recalc` also work for E-GOLD fullflashes (C60, M55, MC60, A65 and others).
+Recovery takes seconds when the fullflash has an SKEY together with BKEY or HASH.
+Without them (C60, some M55 and MC60, prototypes with an erased bootcore) the emulator searches with EEPROM block 5008 or 5077, which can take several minutes.
+
+- The emulator reads the flash ID from the fullflash.
+  It builds the OTP for this flash and uses the same chip as `FLASH0` instead of the chip of the board.
+- QEMU needs a CFI dump of the chip in `hwdb/chip/flash/cfi/`.
+  Without the dump it stops with `unimplemented VID:PID:PID2:PID3`.
+- `--siemens-esn` and `--siemens-imei` go into the same OTP area.
+  When you give only one of them, the other gets its default value.
+
 # Running with original ESN and IMEI
 If you know your original IMEI and ESN, you can run the emulator without key recalculation.
 
