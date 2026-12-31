@@ -28,7 +28,8 @@ static std::filesystem::path getBoardDirectory();
 static std::optional<std::filesystem::path> findBoardConfigPath(const std::string &device);
 static std::string resolveDeviceAlias(const std::string &device);
 static std::string getBoardConfigPath(const std::string &device);
-static std::string getQemuBinaryPath();
+static std::string getQemuTarget(const std::string &socType);
+static std::string getQemuBinaryPath(const std::string &target);
 struct SimOptions {
 	std::string source;
 	std::string readerName;
@@ -415,13 +416,6 @@ int main(int argc, char *argv[]) {
 	}
 
 	std::vector<std::string> qemuArgs;
-	std::string qemuBin;
-	try {
-		qemuBin = getQemuBinaryPath();
-	} catch (const std::exception &error) {
-		spdlog::error("{}", error.what());
-		return 1;
-	}
 
 	auto device = program.get<std::string>("--device");
 	auto siemensEsn = program.get<std::string>("--siemens-esn");
@@ -473,10 +467,12 @@ int main(int argc, char *argv[]) {
 
 	std::string boardConfig;
 	std::string platform;
+	std::string qemuBin;
 	try {
 		device = resolveDeviceAlias(device.empty() ? detectDevice(fullflash) : device);
 		boardConfig = getBoardConfigPath(device);
 		platform = getBoardPlatform(boardConfig);
+		qemuBin = getQemuBinaryPath(getQemuTarget(getBoardSocType(boardConfig)));
 	} catch (const std::exception &error) {
 		spdlog::error("{}", error.what());
 		return 1;
@@ -907,20 +903,25 @@ static std::string getBoardConfigPath(const std::string &device) {
 	return path->string();
 }
 
-static std::string getQemuBinaryPath() {
+static std::string getQemuTarget(const std::string &socType) {
+	return socType == "pmb7850" ? "c166" : "arm";
+}
+
+static std::string getQemuBinaryPath(const std::string &target) {
 	auto exeDir = getExecutableDirectory();
+	auto name = "qemu-system-" + target;
 
 	std::vector<std::filesystem::path> variants;
 	if (isWindows()) {
 		variants = {
-			exeDir / "qemu-build/qemu-system-arm.exe", // build
-			exeDir / "qemu/qemu-system-arm.exe", // portable version
+			exeDir / "qemu-build" / (name + ".exe"), // build
+			exeDir / "qemu" / (name + ".exe"), // portable version
 		};
 	} else {
 		variants = {
-			exeDir / "qemu-install/bin/qemu-system-arm", // build
-			exeDir / "../share/pmb887x-emu/qemu/bin/qemu-system-arm", // installed
-			exeDir / "qemu/bin/qemu-system-arm", // portable version
+			exeDir / "qemu-install/bin" / name, // build
+			exeDir / "../share/pmb887x-emu/qemu/bin" / name, // installed
+			exeDir / "qemu/bin" / name, // portable version
 		};
 	}
 
@@ -930,5 +931,5 @@ static std::string getQemuBinaryPath() {
 			return std::filesystem::canonical(path).string();
 	}
 
-	throw std::runtime_error("QEMU binary not found!");
+	throw std::runtime_error("QEMU binary not found: " + name);
 }

@@ -91,7 +91,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
 		--cross-prefix=${MINGW_CROSS_PREFIX}
 		--disable-werror
 		--disable-user
-		--target-list=arm-softmmu
+		--target-list=arm-softmmu,c166-softmmu
 		--disable-docs
 		--disable-install-blobs
 		--disable-tests

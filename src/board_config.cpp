@@ -124,13 +124,13 @@ std::optional<std::string> findBoardByAlias(const std::filesystem::path &boardDi
 	return devices[0];
 }
 
-static std::optional<std::string> findBoardPlatform(const std::filesystem::path &path, int depth) {
+static std::optional<std::string> findBoardValue(const std::filesystem::path &path, const char *table, const char *key, int depth) {
 	if (depth > BOARD_CONFIG_MAX_EXTENDS)
 		throw std::runtime_error(path.string() + ": too many nested extends");
 
 	toml::table config = parseBoardConfig(path);
-	if (auto platform = config["board"]["platform"].value<std::string>())
-		return platform;
+	if (auto value = config[table][key].value<std::string>())
+		return value;
 
 	auto base = config["board"]["extends"];
 	if (!base)
@@ -138,9 +138,13 @@ static std::optional<std::string> findBoardPlatform(const std::filesystem::path 
 	auto name = base.value<std::string>();
 	if (!name)
 		throw std::runtime_error(path.string() + ": board.extends must be a path");
-	return findBoardPlatform(path.parent_path() / *name, depth + 1);
+	return findBoardValue(path.parent_path() / *name, table, key, depth + 1);
 }
 
 std::string getBoardPlatform(const std::filesystem::path &configPath) {
-	return findBoardPlatform(configPath, 0).value_or("");
+	return findBoardValue(configPath, "board", "platform", 0).value_or("");
+}
+
+std::string getBoardSocType(const std::filesystem::path &configPath) {
+	return findBoardValue(configPath, "soc", "type", 0).value_or("");
 }

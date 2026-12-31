@@ -56,6 +56,7 @@ jobs:
           Expand-Archive pmb887x-emu_Windows-${{ matrix.arch }}.zip dist
           dist/pmb887x-emu.exe --version
           dist/qemu/qemu-system-arm.exe --version
+          dist/qemu/qemu-system-c166.exe --version
 
   linux:
     strategy:
@@ -108,6 +109,7 @@ jobs:
           sudo apt-get install -y ./build/pmb887x-emu_*.deb
           pmb887x-emu --version
           /usr/share/pmb887x-emu/qemu/bin/qemu-system-arm --version
+          /usr/share/pmb887x-emu/qemu/bin/qemu-system-c166 --version
 
       - uses: actions/upload-artifact@v4
         with:
