@@ -34,6 +34,7 @@ class Tone:
     frequency_hz: int
     source_rate_hz: int
     duration_ms: int
+    max_period_difference: float = MAX_PERIOD_DIFFERENCE
     gain_db: tuple[float, float] | None = None
 
 
@@ -74,7 +75,10 @@ def parse_tones(commands):
         name, *words = command.split()
         fields = dict(word.split("=", 1) for word in words)
         if name == "TONE":
-            tones.append(Tone(int(fields["hz"]), int(fields["rate"]), int(fields["ms"])))
+            tone = Tone(int(fields["hz"]), int(fields["rate"]), int(fields["ms"]))
+            if "codec_loss_percent" in fields:
+                tone.max_period_difference = int(fields["codec_loss_percent"]) / 100
+            tones.append(tone)
         elif name == "GAIN" and tones:
             tones[-1].gain_db = float(fields["min_db"]), float(fields["max_db"])
         else:
@@ -168,7 +172,7 @@ def check_tone(recording, segment, expected):
         failures.append(f"fundamental {level_db:.1f} dB")
     if abs(duration_ms - expected.duration_ms) > DURATION_TOLERANCE_MS:
         failures.append(f"duration {duration_ms} ms")
-    if worst_difference > MAX_PERIOD_DIFFERENCE:
+    if worst_difference > expected.max_period_difference:
         failures.append(f"period difference {worst_difference * 100:.2f}%")
 
     start_ms = segment.start * 1000 // rate_hz
