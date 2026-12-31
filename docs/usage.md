@@ -192,6 +192,9 @@ Use `none` to skip USART0 and connect USART1 directly through QEMU.
 pmb887x-emu -f fullflash.bin -- -serial none -serial /dev/ttyUSB0
 ```
 
+A UART is connected through the pins of the SoC, as on the phone.
+There is no output until the software selects the TXD function of a pin, and input is lost until it selects the RXD function.
+
 ## Bluetooth
 
 ### Two emulators
