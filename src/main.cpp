@@ -206,6 +206,11 @@ int main(int argc, char *argv[]) {
 		.nargs(1)
 		.default_value("ONLINE");
 
+	program.add_argument("--test-point")
+		.help("Cut the boot flash power for one second when the BootROM first reads it: the flash reads as FF")
+		.default_value(false)
+		.implicit_value(true);
+
 	program.add_group("Accessory options");
 
 	program.add_argument("--accessory")
@@ -529,6 +534,8 @@ int main(int argc, char *argv[]) {
 		machine += ",stop-on-exception=on";
 	if (program.get<bool>("--wait-for-serial"))
 		machine += ",wait-for-serial=on";
+	if (program.get<bool>("--test-point"))
+		machine += ",test-point=on";
 	if (program.get<bool>("--memory-timing"))
 		machine += ",memory-timing=on";
 	bool builtinCell = !program.is_used("--gsm-osmotrx") && !program.is_used("--gsm-trxmux") &&

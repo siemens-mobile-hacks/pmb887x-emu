@@ -138,6 +138,22 @@ Use `OFFLINE` to start without pressed keys or `PTEST` for the service-mode key 
 Startup keys are pressed when firmware execution begins.
 The release countdown starts when the keypad becomes ready.
 
+### Test point
+
+`--test-point` acts like shorting the flash test point on a phone.
+The flash loses power and reads as `FF`.
+The BootROM then finds no firmware and listens to the serial port again.
+
+```sh
+pmb887x-emu -f fullflash.bin --serial /dev/tnt0 --test-point --wait-for-serial
+```
+
+- The power returns one second of phone time after the BootROM first reads the flash.
+  Waiting for the first serial byte with `--wait-for-serial` does not use up this second.
+- It happens once per emulator start.
+  If nothing boots over serial, the watchdog resets the phone about 3 seconds later and the firmware starts normally.
+- Boards with NAND flash ignore the option.
+
 ## Accessories
 
 Use `--accessory NAME` to select an accessory at startup or `none` to leave the connector empty.
