@@ -103,6 +103,9 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Windows")
 		--enable-gtk
 		--enable-pixman
 		--enable-png
+		--enable-amrnb
+		--enable-faad2
+		--enable-mpg123
 		--enable-gstreamer
 		--enable-iconv
 		--enable-opengl
@@ -189,6 +192,9 @@ else()
 		--enable-iconv
 		--enable-pixman
 		--enable-png
+		--enable-amrnb
+		--enable-faad2
+		--enable-mpg123
 		--enable-gstreamer
 		--enable-tcg
 		--enable-capstone

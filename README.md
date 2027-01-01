@@ -11,8 +11,8 @@ The current state is very early alpha with many bugs and most hardware unimpleme
   ```bash
   # Ubuntu or Debian
   sudo apt-get install bison build-essential cmake flex gettext git libaio-dev libcacard-dev libcapstone-dev \
-      libglib2.0-dev libgtk-3-dev libpixman-1-dev libpulse-dev libslirp-dev libudev-dev liburing-dev \
-      libxkbcommon-dev ninja-build pkg-config python3-venv
+      libfaad-dev libglib2.0-dev libgtk-3-dev libmpg123-dev libopencore-amrnb-dev libpixman-1-dev \
+      libpulse-dev libslirp-dev libudev-dev liburing-dev libxkbcommon-dev ninja-build pkg-config python3-venv
 
   git clone --recurse-submodules --shallow-submodules --depth 1 https://github.com/siemens-mobile-hacks/pmb887x-emu
   cd pmb887x-emu

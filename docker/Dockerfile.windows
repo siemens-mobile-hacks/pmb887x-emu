@@ -37,6 +37,7 @@ RUN printf '[options]\nSigLevel = Required DatabaseOptional\n\n[%s]\n' "${MSYS2_
 	pacman --config /etc/pacman-msys2.conf --root /opt/msys2 --dbpath /opt/msys2/var/lib/pacman \
 		--cachedir /tmp/msys2-cache --noconfirm --noscriptlet -Sy \
 		${MSYS2_PACKAGE_PREFIX}-SDL2 \
+		${MSYS2_PACKAGE_PREFIX}-faad2 \
 		${MSYS2_PACKAGE_PREFIX}-gettext-runtime \
 		${MSYS2_PACKAGE_PREFIX}-glib2 \
 		${MSYS2_PACKAGE_PREFIX}-gst-libav \
@@ -50,6 +51,8 @@ RUN printf '[options]\nSigLevel = Required DatabaseOptional\n\n[%s]\n' "${MSYS2_
 		${MSYS2_PACKAGE_PREFIX}-libpng \
 		${MSYS2_PACKAGE_PREFIX}-libslirp \
 		${MSYS2_PACKAGE_PREFIX}-libwinpthread \
+		${MSYS2_PACKAGE_PREFIX}-mpg123 \
+		${MSYS2_PACKAGE_PREFIX}-opencore-amr \
 		${MSYS2_PACKAGE_PREFIX}-pixman \
 		${MSYS2_PACKAGE_PREFIX}-zstd && \
 	rm -rf /tmp/msys2-cache
